@@ -42,6 +42,18 @@ set_property(TARGET UE_plugin PROPERTY CXX_STANDARD 17)
 ament_target_dependencies(UE_plugin ignition-plugin${IGN_PLUGIN_VER} ignition-gazebo${IGN_GAZEBO_VER} rclcpp std_msgs)
 target_link_libraries(UE_plugin yaml-cpp)
 
+# Stand-alone test of the config generation helpers (no Gazebo / docker needed)
+if(BUILD_TESTING)
+  add_executable(test_config_gen test/test_config_gen.cc src/aux_functions.cc)
+  set_property(TARGET test_config_gen PROPERTY CXX_STANDARD 17)
+  ament_target_dependencies(test_config_gen ignition-plugin${IGN_PLUGIN_VER} ignition-gazebo${IGN_GAZEBO_VER})
+  target_link_libraries(test_config_gen yaml-cpp)
+  set(RS5G_CONF_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../demo_containerized/oai/conf)
+  if(EXISTS ${RS5G_CONF_DIR})
+    add_test(NAME config_gen COMMAND test_config_gen ${RS5G_CONF_DIR})
+  endif()
+endif()
+
 # ---- NetworkMonitor GUI Plugin ----
 find_package(Qt5 REQUIRED COMPONENTS Core Quick)
 ign_find_package(ignition-gui6 REQUIRED)

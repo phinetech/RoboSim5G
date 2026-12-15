@@ -13,6 +13,15 @@ See the License for the specific language governing permissions and
 limitations under the License.*/
 
 #include "aux_functions.hh"
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <filesystem>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
 
 // Convert LogLevel enum to string representation
 /**
@@ -227,6 +236,12 @@ void modify_dockerC(const std::string &file_path, const std::string &key,
 	return;
     }
 
+    if (line_num >= static_cast<int>(lines.size())) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Line index out of range in file: " + file_path);
+	return;
+    }
+
     std::string &target = lines[line_num];
     if (debug) {
 	RoboSimLogger::Log(LogLevel::DEBUG, "Matched Line: " + target);
@@ -285,6 +300,12 @@ void modify_or_comment_dockerC(const std::string &file_path,
 
     if (line_num >= 0) {
 	// Key exists in YAML tree
+	if (line_num >= static_cast<int>(lines.size())) {
+	    RoboSimLogger::Log(LogLevel::ERR,
+			       "Line index out of range in file: " + file_path);
+	    return;
+	}
+
 	std::string &target = lines[line_num];
 	if (debug) {
 	    RoboSimLogger::Log(LogLevel::DEBUG, "Matched Line: " + target);
@@ -469,6 +490,12 @@ void modify_service_name(const std::string &file_path,
 	return;
     }
 
+    if (line_num >= static_cast<int>(lines.size())) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Line index out of range in file: " + file_path);
+	return;
+    }
+
     std::string &target = lines[line_num];
     if (debug) {
 	RoboSimLogger::Log(LogLevel::DEBUG, "Matched Line: " + target);
@@ -558,16 +585,15 @@ bool string_to_bool(const std::string &str) {
  *
  * @param input The input string potentially ending with a decimal number.
  * @return std::string The hexadecimal representation of the extracted number
- * (e.g., "0x1A3"), or "No number found at the end of the string" if no trailing
- * number exists.
+ * (e.g., "0x1A3"), or an empty string if no (usable) trailing number exists.
  */
 std::string extractAndConvertToHex(const std::string &input) {
     // Start from the end of the string to find the number
     std::string number_str = "";
 
     // Iterate backwards through the string to find the number
-    for (int i = input.size() - 1; i >= 0; --i) {
-	if (isdigit(input[i])) {
+    for (int i = static_cast<int>(input.size()) - 1; i >= 0; --i) {
+	if (isdigit(static_cast<unsigned char>(input[i]))) {
 	    number_str =
 		input[i] + number_str; // Add the digit to the number string
 	} else {
@@ -575,20 +601,15 @@ std::string extractAndConvertToHex(const std::string &input) {
 	}
     }
 
-    // If we found a number, convert it to hexadecimal
-    if (!number_str.empty()) {
-	int number =
-	    std::stoi(number_str); // Convert the string number to an integer
-
-	// Use stringstream to format the number in hexadecimal
-	std::stringstream hex_stream;
-	hex_stream << "0x" << std::uppercase << std::hex
-		   << number; // Convert to hex and make it uppercase
-
-	return hex_stream.str(); // Return the hexadecimal string
-    } else {
-	return "No number found at the end of the string";
+    // Without a (valid) trailing number there is nothing to derive; the
+    // caller keeps the gNB_ID of the template in that case.
+    if (number_str.empty() || number_str.size() > 9) {
+	return "";
     }
+
+    std::stringstream hex_stream;
+    hex_stream << "0x" << std::uppercase << std::hex << std::stoul(number_str);
+    return hex_stream.str();
 }
 
 /**
@@ -612,7 +633,14 @@ std::vector<std::string> generate_ips_from_subnet(const std::string &subnet) {
 	return result;
 
     std::string base_ip = subnet.substr(0, slash_pos);
-    int prefix = std::stoi(subnet.substr(slash_pos + 1));
+    const std::string prefix_str = subnet.substr(slash_pos + 1);
+    if (!is_decimal_string(prefix_str) || prefix_str.size() > 2)
+	return result;
+    int prefix = std::stoi(prefix_str);
+    // /0 would need a shift by 32 (undefined behaviour); /31, /32 have no
+    // usable host addresses
+    if (prefix < 1 || prefix > 30)
+	return result;
 
     in_addr addr;
     if (inet_aton(base_ip.c_str(), &addr) == 0)
@@ -754,6 +782,12 @@ void modify_dockerC_nth(const std::string &file_path, const std::string &key,
 	return;
     }
 
+    if (line_num >= static_cast<int>(lines.size())) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Line index out of range in file: " + file_path);
+	return;
+    }
+
     std::string &target = lines[line_num];
     if (debug) {
 	RoboSimLogger::Log(LogLevel::DEBUG, "Matched Line (occurrence " +
@@ -817,6 +851,12 @@ void modify_yaml_list_entry(const std::string &file_path,
 	return;
     }
 
+    if (line_num >= static_cast<int>(lines.size())) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Line index out of range in file: " + file_path);
+	return;
+    }
+
     std::string &target = lines[line_num];
     if (debug) {
 	RoboSimLogger::Log(LogLevel::DEBUG, "Replacing list item: " + target);
@@ -833,4 +873,459 @@ void modify_yaml_list_entry(const std::string &file_path,
     if (debug) {
 	RoboSimLogger::Log(LogLevel::DEBUG, "File modified successfully.");
     }
+}
+
+// --- helpers shared by gNB_plugin and UE_plugin ---
+
+int run_command(const std::vector<std::string> &argv,
+		const std::map<std::string, std::string> &extra_env,
+		bool quiet) {
+    if (argv.empty()) {
+	return -1;
+    }
+
+    // argv for execvp
+    std::vector<char *> c_argv;
+    for (const auto &a : argv) {
+	c_argv.push_back(const_cast<char *>(a.c_str()));
+    }
+    c_argv.push_back(nullptr);
+
+    // environment = current environment with the overrides applied
+    std::map<std::string, std::string> env_map;
+    for (char **e = environ; e && *e; ++e) {
+	const char *eq = std::strchr(*e, '=');
+	if (eq) {
+	    env_map[std::string(*e, eq - *e)] = std::string(eq + 1);
+	}
+    }
+    for (const auto &kv : extra_env) {
+	env_map[kv.first] = kv.second;
+    }
+    std::vector<std::string> env_strings;
+    for (const auto &kv : env_map) {
+	env_strings.push_back(kv.first + "=" + kv.second);
+    }
+    std::vector<char *> c_env;
+    for (const auto &e : env_strings) {
+	c_env.push_back(const_cast<char *>(e.c_str()));
+    }
+    c_env.push_back(nullptr);
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    if (quiet) {
+	posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null",
+					 O_WRONLY, 0);
+	posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null",
+					 O_WRONLY, 0);
+    }
+
+    pid_t pid;
+    int rc = posix_spawnp(&pid, c_argv[0], &actions, nullptr, c_argv.data(),
+			  c_env.data());
+    posix_spawn_file_actions_destroy(&actions);
+    if (rc != 0) {
+	RoboSimLogger::Log(LogLevel::ERR, "Could not run '" + argv[0] +
+					      "': " + std::strerror(rc));
+	return -1;
+    }
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+	if (errno != EINTR) {
+	    return -1;
+	}
+    }
+    if (WIFEXITED(status)) {
+	return WEXITSTATUS(status);
+    }
+    return -1;
+}
+
+bool is_valid_ipv4(const std::string &ip) {
+    in_addr addr;
+    return inet_pton(AF_INET, ip.c_str(), &addr) == 1;
+}
+
+bool is_decimal_string(const std::string &s) {
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) {
+	return std::isdigit(c) != 0;
+    });
+}
+
+bool is_number_string(const std::string &s) {
+    if (is_decimal_string(s)) {
+	return true;
+    }
+    if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+	return std::all_of(s.begin() + 2, s.end(), [](unsigned char c) {
+	    return std::isxdigit(c) != 0;
+	});
+    }
+    return false;
+}
+
+std::string sanitize_name(const std::string &name, bool keep_case) {
+    std::string out;
+    for (unsigned char c : name) {
+	if (std::isalnum(c) || c == '-' || c == '_') {
+	    out += static_cast<char>(keep_case ? c : std::tolower(c));
+	} else {
+	    out += '_';
+	}
+    }
+    return out;
+}
+
+bool copy_file(const std::string &src, const std::string &dst) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dst_path(dst);
+    if (dst_path.has_parent_path()) {
+	fs::create_directories(dst_path.parent_path(), ec);
+	if (ec) {
+	    RoboSimLogger::Log(LogLevel::ERR, "Cannot create directory for " +
+						  dst + ": " + ec.message());
+	    return false;
+	}
+    }
+    // Copy the content (not the inode) so an already bind-mounted file keeps
+    // pointing to the new content.
+    std::ifstream in(src, std::ios::binary);
+    if (!in) {
+	RoboSimLogger::Log(LogLevel::ERR, "Cannot read file: " + src);
+	return false;
+    }
+    std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+    if (!out) {
+	RoboSimLogger::Log(LogLevel::ERR, "Cannot write file: " + dst);
+	return false;
+    }
+    out << in.rdbuf();
+    out.close();
+    return static_cast<bool>(out);
+}
+
+std::string resolve_template(const std::string &conf_dir,
+			     const std::string &prefix,
+			     const std::string &cn_type,
+			     const std::string &explicit_name) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> candidates;
+    if (!explicit_name.empty()) {
+	candidates.push_back(explicit_name);
+    } else {
+	candidates.push_back(prefix + "." + sanitize_name(cn_type, true) +
+			     ".yaml");
+	candidates.push_back(prefix + ".yaml");
+    }
+    for (const auto &c : candidates) {
+	// the template must live directly in conf_dir
+	if (c.find('/') != std::string::npos) {
+	    continue;
+	}
+	const fs::path p = fs::path(conf_dir) / c;
+	if (fs::is_regular_file(p)) {
+	    return p.string();
+	}
+    }
+    return "";
+}
+
+// Finds the child "key" (or numeric index) of a node without creating nodes.
+// Returns false if there is none; line receives the line of the key (maps) or
+// of the element (sequences).
+static bool yaml_child(const YAML::Node &parent, const std::string &key,
+		       YAML::Node &child, int &line) {
+    if (parent.IsMap()) {
+	for (auto it = parent.begin(); it != parent.end(); ++it) {
+	    std::string k;
+	    try {
+		k = it->first.as<std::string>();
+	    } catch (...) {
+		continue;
+	    }
+	    if (k == key) {
+		child = it->second;
+		line = it->first.Mark().line;
+		return true;
+	    }
+	}
+    } else if (parent.IsSequence() && is_decimal_string(key)) {
+	const size_t idx = std::stoul(key);
+	if (idx < parent.size()) {
+	    child = parent[idx];
+	    line = child.Mark().line;
+	    return true;
+	}
+    }
+    return false;
+}
+
+bool modify_yaml_path(const std::string &file_path,
+		      const std::vector<std::string> &path,
+		      const std::string &new_value, bool debug,
+		      bool must_exist) {
+    YAML::Node root;
+    try {
+	root = YAML::LoadFile(file_path);
+    } catch (const YAML::Exception &e) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Error parsing YAML file: " + file_path + " - " +
+			       std::string(e.what()));
+	return false;
+    }
+
+    std::string path_str;
+    YAML::Node node = root;
+    int line = -1;
+    for (const auto &elem : path) {
+	path_str += "/" + elem;
+	YAML::Node child;
+	if (!yaml_child(node, elem, child, line)) {
+	    if (must_exist) {
+		RoboSimLogger::Log(LogLevel::ERR,
+				   "Path not found in YAML: " + path_str +
+				       " in file: " + file_path);
+	    }
+	    return false;
+	}
+	node = child;
+    }
+    if (!node.IsScalar()) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Path is not a scalar in YAML: " + path_str +
+			       " in file: " + file_path);
+	return false;
+    }
+
+    std::vector<std::string> lines = read_file_lines(file_path);
+    if (line < 0 || line >= static_cast<int>(lines.size())) {
+	return false;
+    }
+    std::string &target = lines[line];
+    const size_t colon_pos = target.find(':');
+    if (colon_pos == std::string::npos) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Value of " + path_str +
+			       " is not written as 'key: value' on one line"
+			       " in file: " +
+			       file_path);
+	return false;
+    }
+    if (debug) {
+	RoboSimLogger::Log(LogLevel::DEBUG, "Matched Line: " + target);
+    }
+    target = target.substr(0, colon_pos + 1) + " " + new_value;
+    write_file_lines(file_path, lines);
+    return true;
+}
+
+static void collect_yaml_key_lines(const YAML::Node &node,
+				   const std::string &key,
+				   std::vector<int> &lines) {
+    if (node.IsMap()) {
+	for (auto it = node.begin(); it != node.end(); ++it) {
+	    try {
+		if (it->first.as<std::string>() == key &&
+		    it->second.IsScalar()) {
+		    lines.push_back(it->first.Mark().line);
+		}
+	    } catch (...) {
+	    }
+	    collect_yaml_key_lines(it->second, key, lines);
+	}
+    } else if (node.IsSequence()) {
+	for (size_t i = 0; i < node.size(); ++i) {
+	    collect_yaml_key_lines(node[i], key, lines);
+	}
+    }
+}
+
+int modify_yaml_all(const std::string &file_path, const std::string &key,
+		    const std::string &new_value, bool debug) {
+    YAML::Node root;
+    try {
+	root = YAML::LoadFile(file_path);
+    } catch (const YAML::Exception &e) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Error parsing YAML file: " + file_path + " - " +
+			       std::string(e.what()));
+	return 0;
+    }
+    std::vector<int> key_lines;
+    collect_yaml_key_lines(root, key, key_lines);
+    if (key_lines.empty()) {
+	RoboSimLogger::Log(LogLevel::ERR, "Key not found in YAML: " + key +
+					      " in file: " + file_path);
+	return 0;
+    }
+    std::vector<std::string> lines = read_file_lines(file_path);
+    int changed = 0;
+    for (int l : key_lines) {
+	if (l < 0 || l >= static_cast<int>(lines.size())) {
+	    continue;
+	}
+	const size_t colon_pos = lines[l].find(':');
+	if (colon_pos == std::string::npos) {
+	    continue;
+	}
+	if (debug) {
+	    RoboSimLogger::Log(LogLevel::DEBUG, "Matched Line: " + lines[l]);
+	}
+	lines[l] = lines[l].substr(0, colon_pos + 1) + " " + new_value;
+	++changed;
+    }
+    write_file_lines(file_path, lines);
+    return changed;
+}
+
+bool generate_gnb_config(const std::string &template_path,
+			 const std::string &out_path, const GnbConfigParams &p,
+			 bool debug) {
+    if (!copy_file(template_path, out_path)) {
+	return false;
+    }
+
+    const std::vector<std::string> gnb = {"gNBs", "0"};
+    auto in_gnb = [&](std::initializer_list<std::string> tail) {
+	std::vector<std::string> v = gnb;
+	v.insert(v.end(), tail.begin(), tail.end());
+	return v;
+    };
+
+    modify_yaml_list_entry(out_path, "Active_gNBs", p.model_name, debug);
+    modify_yaml_path(out_path, in_gnb({"gNB_name"}), p.model_name, debug);
+
+    std::string gnb_id = p.gnb_id;
+    if (gnb_id.empty()) {
+	gnb_id = extractAndConvertToHex(p.model_name);
+    }
+    if (gnb_id.empty()) {
+	RoboSimLogger::Log(LogLevel::WARN,
+			   "No gNB_ID derivable from '" + p.model_name +
+			       "', keeping the value of the template");
+    } else {
+	modify_yaml_path(out_path, in_gnb({"gNB_ID"}), gnb_id, debug);
+    }
+
+    modify_dockerC(out_path, "GNB_IPV4_ADDRESS_FOR_NG_AMF", p.ip_gnb, debug);
+    modify_dockerC(out_path, "GNB_IPV4_ADDRESS_FOR_NGU", p.ngu_ip, debug);
+    // every PLMN (own cell and neighbour cells) follows the SDF values
+    modify_yaml_all(out_path, "mcc", p.mcc, debug);
+    modify_yaml_all(out_path, "mnc", p.mnc, debug);
+    modify_dockerC(out_path, "ipv4", p.ip_amf, debug);
+
+    if (!p.pci.empty()) {
+	modify_yaml_path(out_path,
+			 in_gnb({"servingCellConfigCommon", "0", "physCellId"}),
+			 p.pci, debug);
+    }
+    if (!p.nr_cellid.empty()) {
+	modify_yaml_path(out_path, in_gnb({"nr_cellid"}), p.nr_cellid, debug);
+    }
+    if (!p.ssb_bitmap.empty()) {
+	modify_yaml_path(out_path,
+			 in_gnb({"servingCellConfigCommon", "0",
+				 "ssb_PositionsInBurst_Bitmap"}),
+			 p.ssb_bitmap, debug);
+    }
+    if (!p.rfsim_server_ip.empty()) {
+	modify_yaml_path(out_path, {"rfsimulator", "serveraddr"},
+			 p.rfsim_server_ip, debug, false);
+    }
+    return true;
+}
+
+bool generate_ue_config(const std::string &template_path,
+			const std::string &out_path, const UeConfigParams &p,
+			bool debug) {
+    if (!copy_file(template_path, out_path)) {
+	return false;
+    }
+    modify_dockerC(out_path, "imsi", p.imsi, debug);
+    modify_dockerC(out_path, "key", p.key, debug);
+    modify_dockerC(out_path, "opc", p.opc, debug);
+    modify_dockerC(out_path, "dnn", p.dnn, debug);
+    modify_dockerC(out_path, "nssai_sst", p.nssai_sst, debug);
+    modify_or_comment_dockerC(out_path, "nssai_sd", p.nssai_sd, debug);
+    return true;
+}
+
+std::string build_gnb_extra_args(const std::string &rfsim_server_ip,
+				 const std::string &telnet_port,
+				 const std::string &ip_gnb) {
+    std::string args;
+    if (!rfsim_server_ip.empty()) {
+	args += " --rfsimulator.serveraddr " + rfsim_server_ip;
+    }
+    if (!telnet_port.empty() && telnet_port != "0") {
+	args += " --telnetsrv --telnetsrv.shrmod ci --telnetsrv.listenaddr " +
+		ip_gnb + " --telnetsrv.listenport " + telnet_port;
+    }
+    return args;
+}
+
+bool GetOptionalParamIfPresent(sdf::ElementPtr sdfClone,
+			       const std::string &paramName,
+			       std::string &paramValue) {
+    if (!sdfClone->HasElement(paramName)) {
+	return false;
+    }
+    auto sdfElem = sdfClone->GetElement(paramName);
+    if (!sdfElem) {
+	return false;
+    }
+    paramValue = sdfElem->Get<std::string>();
+    if (paramValue.empty()) {
+	return false;
+    }
+    RoboSimLogger::Log(LogLevel::INFO, paramName + " is: " + paramValue);
+    return true;
+}
+
+bool try_string_to_bool(const std::string &str, bool &value) {
+    try {
+	value = string_to_bool(str);
+	return true;
+    } catch (const std::invalid_argument &) {
+	return false;
+    }
+}
+
+std::string expand_env_vars(const std::string &in) {
+    std::string out;
+    for (size_t i = 0; i < in.size(); ++i) {
+	if (in[i] != '$' || i + 1 >= in.size()) {
+	    out += in[i];
+	    continue;
+	}
+	std::string name;
+	size_t next = i + 1;
+	if (in[next] == '{') {
+	    const size_t close = in.find('}', next);
+	    if (close == std::string::npos) {
+		out += in[i];
+		continue;
+	    }
+	    name = in.substr(next + 1, close - next - 1);
+	    next = close + 1;
+	} else {
+	    while (next < in.size() &&
+		   (std::isalnum(static_cast<unsigned char>(in[next])) ||
+		    in[next] == '_')) {
+		name += in[next++];
+	    }
+	    if (name.empty()) {
+		out += in[i];
+		continue;
+	    }
+	}
+	if (const char *v = std::getenv(name.c_str())) {
+	    out += v;
+	}
+	i = next - 1;
+    }
+    return out;
 }

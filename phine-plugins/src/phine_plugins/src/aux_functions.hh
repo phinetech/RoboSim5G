@@ -21,6 +21,7 @@ limitations under the License.*/
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <regex>
 #include <sdf/sdf.hh>
 #include <set>
@@ -304,5 +305,132 @@ int find_yaml_key_line(const YAML::Node &node, const std::string &key,
  */
 bool find_yaml_value_node(const YAML::Node &node, const std::string &key,
 			  YAML::Node &result);
+
+// --- helpers shared by gNB_plugin and UE_plugin (config / compose generation)
+
+/**
+ * @brief Runs an external program (no shell involved) and waits for it.
+ *
+ * The program is looked up in PATH. @p extra_env is added to (and overrides)
+ * the environment of the calling process. Standard output / error are
+ * inherited unless @p quiet is set.
+ *
+ * @return The exit status of the program, or -1 if it could not be run or was
+ * terminated by a signal.
+ */
+int run_command(const std::vector<std::string> &argv,
+		const std::map<std::string, std::string> &extra_env = {},
+		bool quiet = false);
+
+/**
+ * @brief Reads an optional SDF parameter without logging a "default used"
+ * message when absent.
+ * @return true if the parameter is present and not empty.
+ */
+bool GetOptionalParamIfPresent(sdf::ElementPtr sdfClone,
+			       const std::string &paramName,
+			       std::string &paramValue);
+
+/// @brief Non-throwing variant of string_to_bool (false: not a boolean).
+bool try_string_to_bool(const std::string &str, bool &value);
+
+/**
+ * @brief Expands ${VAR} and $VAR references with the environment of the
+ * process (unset variables expand to an empty string), like a shell would.
+ */
+std::string expand_env_vars(const std::string &in);
+
+/// @brief Returns true when @p ip is a valid dotted-quad IPv4 address.
+bool is_valid_ipv4(const std::string &ip);
+
+/// @brief Returns true when @p s is non-empty and consists of decimal digits.
+bool is_decimal_string(const std::string &s);
+
+/// @brief Returns true for decimal numbers or 0x-prefixed hexadecimal numbers.
+bool is_number_string(const std::string &s);
+
+/**
+ * @brief Maps an arbitrary name to a string made only of [a-z0-9_-] (valid as
+ * docker compose project name; file-name safe).
+ */
+std::string sanitize_name(const std::string &name, bool keep_case = false);
+
+/// @brief Copies @p src to @p dst (overwrites, creates parent directories).
+bool copy_file(const std::string &src, const std::string &dst);
+
+/**
+ * @brief Picks the template file for a runtime configuration.
+ *
+ * @param conf_dir  Directory containing the templates.
+ * @param prefix    File name prefix, e.g. "gNB_config" or "UE_config".
+ * @param cn_type   Core network type; "<prefix>.<cn_type>.yaml" is preferred
+ *                  over "<prefix>.yaml" when it exists.
+ * @param explicit_name  File name given by the user (empty = automatic).
+ * @return Absolute path of the template or an empty string if none exists.
+ */
+std::string resolve_template(const std::string &conf_dir,
+			     const std::string &prefix,
+			     const std::string &cn_type,
+			     const std::string &explicit_name);
+
+/**
+ * @brief Sets the scalar value found at @p path (mapping keys, numeric
+ * elements are sequence indexes, e.g. {"gNBs","0","nr_cellid"}).
+ *
+ * Line based edit, comments and formatting of the file are preserved. The
+ * scalar must be written as "key : value" on a single line.
+ *
+ * @param must_exist  Log an error when the path does not exist.
+ * @return true if the value was changed.
+ */
+bool modify_yaml_path(const std::string &file_path,
+		      const std::vector<std::string> &path,
+		      const std::string &new_value, bool debug,
+		      bool must_exist = true);
+
+/**
+ * @brief Sets every scalar called @p key (at any depth) to @p new_value.
+ * @return number of lines changed.
+ */
+int modify_yaml_all(const std::string &file_path, const std::string &key,
+		    const std::string &new_value, bool debug);
+
+/// @brief Parameters that make a gNB configuration instance specific.
+struct GnbConfigParams {
+    std::string model_name; ///< gNB_name and Active_gNBs entry
+    std::string gnb_id;	    ///< e.g. "0xe00"; empty = derive from model_name
+    std::string ip_gnb;	    ///< GNB_IPV4_ADDRESS_FOR_NG_AMF
+    std::string ngu_ip;	    ///< GNB_IPV4_ADDRESS_FOR_NGU
+    std::string ip_amf;
+    std::string mcc;
+    std::string mnc;
+    std::string pci;		 ///< empty = keep value of the template
+    std::string nr_cellid;	 ///< empty = keep value of the template
+    std::string ssb_bitmap;	 ///< empty = keep value of the template
+    std::string rfsim_server_ip; ///< empty = keep rfsimulator.serveraddr
+};
+
+/// @brief Writes a gNB configuration derived from @p template_path.
+bool generate_gnb_config(const std::string &template_path,
+			 const std::string &out_path, const GnbConfigParams &p,
+			 bool debug);
+
+/// @brief Parameters of the UE subscription.
+struct UeConfigParams {
+    std::string imsi, key, opc, dnn, nssai_sst, nssai_sd;
+};
+
+/// @brief Writes a UE configuration derived from @p template_path.
+bool generate_ue_config(const std::string &template_path,
+			const std::string &out_path, const UeConfigParams &p,
+			bool debug);
+
+/**
+ * @brief Builds the extra nr-softmodem command line arguments (exported to the
+ * compose file as GNB_EXTRA_ARGS).
+ */
+std::string build_gnb_extra_args(const std::string &rfsim_server_ip,
+				 const std::string &telnet_port,
+				 const std::string &ip_gnb);
 
 #endif // AUX_FUNCTIONS_HH

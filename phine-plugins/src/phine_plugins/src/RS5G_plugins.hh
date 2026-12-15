@@ -79,9 +79,9 @@ class gNB_plugin : public gz::sim::System,
 		    const gz::sim::EntityComponentManager &_ecm) override;
 
   private:
-    void configureOAI(const char *project_path);
-    void configureFree5gc(const char *project_path);
-    void configureOpen5gs(const char *project_path);
+    /// \brief Writes the per-gNB configuration and starts (or only creates)
+    /// the gNB container. Common to all supported core networks.
+    void configureGnb(const std::string &project_path);
     // \brief ROS node
   private:
     rclcpp::Node::SharedPtr node;
@@ -96,13 +96,22 @@ class gNB_plugin : public gz::sim::System,
     std::string netName;
     std::string ip_gnb;
     std::string ip_amf;
-    bool debug_logs;
+    bool debug_logs{false};
     std::string mnc;
     std::string mcc;
     std::string cn_type;
     // free5gc-specific parameters
     std::string ip_gnb_n3;
     std::string n3_net_name;
+    // optional parameters (empty string = not set, template/default is used)
+    std::string pci;
+    std::string nr_cellid;
+    std::string ssb_bitmap;
+    std::string gnb_id;
+    std::string rfsim_server_ip;
+    std::string telnet_port;
+    std::string config_template;
+    bool autostart{true};
     gz::sim::Model model{gz::sim::kNullEntity};
     gz::sim::Entity linkEntity{gz::sim::kNullEntity};
 };
@@ -124,9 +133,8 @@ class UE_plugin : public gz::sim::System, public gz::sim::ISystemConfigure {
 		   gz::sim::EventManager & /*_eventMgr*/) override;
 
   private:
-    void configureOAI(const char *project_path);
-    void configureFree5gc(const char *project_path);
-    void configureOpen5gs(const char *project_path);
+    /// \brief Common implementation for all supported core networks.
+    void configureUe(const std::string &project_path);
 
   public:
     std::string robot_container_name;
@@ -149,7 +157,12 @@ class UE_plugin : public gz::sim::System, public gz::sim::ISystemConfigure {
     std::string robot_package_name;
     std::string ros_discovery_server;
     std::string cn_type;
-    bool debug_logs;
+    // optional parameters
+    std::string carrier_freq_hz; ///< empty = default of the core network type
+    std::string config_template;
+    bool rfsim_server_mode{false}; ///< UE is the rfsim server (N2 handover)
+    bool skip_image_build{false};
+    bool debug_logs{false};
 };
 } // namespace phine_plugins
 

@@ -42,15 +42,16 @@ gNB_plugin::~gNB_plugin() {
  * This method initializes the plugin by:
  * - Validating the attached model entity.
  * - Initializing the ROS node and publisher for pose messages.
- * - Parsing required parameters from the SDF, such as link name, network name,
- * IP addresses, MCC, MNC, and debug flag.
+ * - Parsing the required SDF parameters (link name, network name, IP
+ * addresses, MCC, MNC, debug flag) and the optional ones (see below).
  * - Fetching the PROJECT_PATH environment variable to locate configuration
  * files.
- * - Modifying Docker Compose and configuration files with the parsed parameters
- * to set up the gNB instance.
- * - Launching the Docker Compose setup for the gNB.
- * - Restoring the original service name in the Docker Compose file for
- * subsequent gNBs.
+ * - Writing a gNB specific copy of the configuration template (the tracked
+ * templates are never modified) and starting the gNB container through its own
+ * docker compose project, parametrised with environment variables only.
+ *
+ * Optional SDF parameters: cn_type, pci, nr_cellid, ssb_bitmap, gnb_id,
+ * rfsim_server_ip, telnet_port, autostart, config_template.
  *
  * @param[in] _entity The simulation entity to which the plugin is attached.
  * @param[in] _sdf Shared pointer to the SDF element containing plugin
@@ -61,7 +62,7 @@ gNB_plugin::~gNB_plugin() {
  *
  * @note The method logs errors and returns early if required parameters are
  * missing or if initialization fails.
- * @note The method modifies files on disk and launches system commands; use
+ * @note The method writes files on disk and launches system commands; use
  * with appropriate permissions.
  */
 void gNB_plugin::Configure(const gz::sim::Entity &_entity,
@@ -123,7 +124,11 @@ void gNB_plugin::Configure(const gz::sim::Entity &_entity,
     if (!GetParamFromSDF(sdfClone, "debug", temp_debug)) {
 	return;
     }
-    this->debug_logs = string_to_bool(temp_debug);
+    if (!try_string_to_bool(temp_debug, this->debug_logs)) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Invalid boolean for debug: " + temp_debug);
+	return;
+    }
 
     // Parse free5gc-specific parameters when needed
     if (this->cn_type == "free5gc") {
@@ -131,6 +136,41 @@ void gNB_plugin::Configure(const gz::sim::Entity &_entity,
 	    return;
 	if (!GetParamFromSDF(sdfClone, "n3_net_name", this->n3_net_name))
 	    return;
+    }
+
+    // Optional parameters (needed e.g. for the N2 handover demo with two gNBs)
+    GetOptionalParamIfPresent(sdfClone, "pci", this->pci);
+    GetOptionalParamIfPresent(sdfClone, "nr_cellid", this->nr_cellid);
+    GetOptionalParamIfPresent(sdfClone, "ssb_bitmap", this->ssb_bitmap);
+    GetOptionalParamIfPresent(sdfClone, "gnb_id", this->gnb_id);
+    GetOptionalParamIfPresent(sdfClone, "rfsim_server_ip",
+			      this->rfsim_server_ip);
+    GetOptionalParamIfPresent(sdfClone, "telnet_port", this->telnet_port);
+    GetOptionalParamIfPresent(sdfClone, "config_template",
+			      this->config_template);
+    std::string temp_autostart;
+    if (GetOptionalParamIfPresent(sdfClone, "autostart", temp_autostart) &&
+	!try_string_to_bool(temp_autostart, this->autostart)) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Invalid boolean for autostart: " + temp_autostart);
+	return;
+    }
+
+    // These values end up in config files / a shell command line: validate
+    if ((!this->pci.empty() && !is_decimal_string(this->pci)) ||
+	(!this->nr_cellid.empty() && !is_decimal_string(this->nr_cellid)) ||
+	(!this->ssb_bitmap.empty() && !is_number_string(this->ssb_bitmap)) ||
+	(!this->gnb_id.empty() && !is_number_string(this->gnb_id)) ||
+	(!this->telnet_port.empty() && !is_decimal_string(this->telnet_port)) ||
+	(!this->rfsim_server_ip.empty() &&
+	 !is_valid_ipv4(this->rfsim_server_ip)) ||
+	!is_valid_ipv4(this->ip_gnb)) {
+	RoboSimLogger::Log(
+	    LogLevel::ERR,
+	    "Invalid value in optional gNB parameters (pci, nr_cellid, "
+	    "ssb_bitmap, gnb_id, telnet_port, rfsim_server_ip) or IP_GNB. "
+	    "Failed to initialize.");
+	return;
     }
 
     // get the value of the PROJECT_PATH environment variable
@@ -142,181 +182,102 @@ void gNB_plugin::Configure(const gz::sim::Entity &_entity,
 	return;
     }
 
-    if (this->cn_type == "oai") {
-	configureOAI(project_path);
-    } else if (this->cn_type == "free5gc") {
-	configureFree5gc(project_path);
-    } else if (this->cn_type == "open5gs") {
-	configureOpen5gs(project_path);
-    } else {
+    if (this->cn_type != "oai" && this->cn_type != "free5gc" &&
+	this->cn_type != "open5gs") {
 	RoboSimLogger::Log(LogLevel::ERR,
 			   "Unknown cn_type: " + this->cn_type +
 			       ". Supported values: oai, free5gc, open5gs");
 	return;
     }
+    configureGnb(project_path);
 }
 
-void gNB_plugin::configureOAI(const char *project_path) {
-    // Define the docker compose file path using PROJECT_PATH
-    std::string file_path1 =
-	std::string(project_path) + "/oai/docker-compose-gNB.yml";
-    // Define the configuration file path using PROJECT_PATH (YAML format for
-    // v26)
-    std::string file_path2 =
-	std::string(project_path) + "/oai/conf/gNB_config.yaml";
+void gNB_plugin::configureGnb(const std::string &project_path) {
+    const std::string oai_dir = project_path + "/oai";
+    const std::string conf_dir = oai_dir + "/conf";
+    const std::string compose_file = oai_dir + "/docker-compose-gNB.yml";
+    const std::string compose_n3_file =
+	oai_dir + "/docker-compose-gNB.free5gc.yml";
 
-    // Define the key-value pairs for modifications in the Docker Compose file
-    const std::string key1 = "name";
-    const std::string new_value1 = this->netName; // Set the network name
+    // Per-gNB runtime copy of the configuration. The tracked template is only
+    // read, so the git tree stays clean and two gNBs never share a file.
+    const std::string tmpl = resolve_template(
+	conf_dir, "gNB_config", this->cn_type, this->config_template);
+    if (tmpl.empty()) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "No gNB configuration template found in " +
+			       conf_dir + " (config_template='" +
+			       this->config_template + "', cn_type='" +
+			       this->cn_type + "')");
+	return;
+    }
+    const std::string runtime_rel =
+	"runtime/gNB_config." + sanitize_name(this->model_name, true) + ".yaml";
+    const std::string runtime_cfg = conf_dir + "/" + runtime_rel;
 
-    const std::string key2 = "ipv4_address"; // The parameter key to search for
-    const std::string new_value2 = this->ip_gnb; // Set the gNB's IPv4 address
+    const bool free5gc = (this->cn_type == "free5gc");
+    GnbConfigParams cfg;
+    cfg.model_name = this->model_name;
+    cfg.gnb_id = this->gnb_id;
+    cfg.ip_gnb = this->ip_gnb;
+    // free5gc: the user plane (N3) uses a dedicated network
+    cfg.ngu_ip = free5gc ? this->ip_gnb_n3 : this->ip_gnb;
+    cfg.ip_amf = this->ip_amf;
+    cfg.mcc = this->mcc;
+    cfg.mnc = this->mnc;
+    cfg.pci = this->pci;
+    cfg.nr_cellid = this->nr_cellid;
+    cfg.ssb_bitmap = this->ssb_bitmap;
+    cfg.rfsim_server_ip = this->rfsim_server_ip;
+    RoboSimLogger::Log(LogLevel::INFO, "Using gNB template " + tmpl);
+    if (!generate_gnb_config(tmpl, runtime_cfg, cfg, this->debug_logs)) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Could not write gNB configuration " + runtime_cfg);
+	return;
+    }
 
-    const std::string key3 =
-	"container_name"; // The parameter key to search for
-    const std::string new_value3 =
-	"oai-" +
-	this->model_name; // Set the container name based on the model name
+    // Everything instance specific is passed to docker compose through
+    // environment variables (the compose files carry defaults), nothing is
+    // edited in the compose files, so gNBs can be configured independently.
+    std::map<std::string, std::string> env;
+    env["GNB_CONTAINER_NAME"] = "oai-" + this->model_name;
+    env["GNB_IP"] = this->ip_gnb;
+    env["GNB_NET_NAME"] = this->netName;
+    env["GNB_CONFIG_FILE"] = runtime_rel;
+    env["GNB_EXTRA_ARGS"] = build_gnb_extra_args(
+	this->rfsim_server_ip, this->telnet_port, this->ip_gnb);
+    // the compose file publishes a host port per gNB: keep gNB<N> on 2020+N
+    // (gNB1 -> 2021 as before) so several gNBs do not collide
+    const std::string hex_id = extractAndConvertToHex(this->model_name);
+    if (!hex_id.empty()) {
+	const unsigned long n = std::stoul(hex_id, nullptr, 16);
+	if (n < 40000) {
+	    env["GNB_HOST_PORT"] = std::to_string(2020 + n);
+	}
+    }
+    if (free5gc) {
+	env["GNB_N3_IP"] = this->ip_gnb_n3;
+	env["GNB_N3_NET_NAME"] = this->n3_net_name;
+    }
 
-    // Define the key-value pairs for modifications in the YAML configuration
-    // file
-    std::string gNB_ID = extractAndConvertToHex(
-	this->model_name); // Extract and convert the gNB number to hexadecimal
+    std::vector<std::string> cmd = {
+	"docker", "compose",
+	"-p",	  "robosim-gnb-" + sanitize_name(this->model_name),
+	"-f",	  compose_file};
+    if (free5gc) {
+	cmd.push_back("-f");
+	cmd.push_back(compose_n3_file);
+    }
+    cmd.push_back("up");
+    cmd.push_back(this->autostart ? "-d" : "--no-start");
 
-    const std::string old_key =
-	"gNB"; // The old service name in the Docker Compose file
-    const std::string new_key =
-	this->model_name; // The new service name based on the model name
-
-    // Call modifyFile for each key-value pair to update the Docker Compose file
-    modify_dockerC(file_path1, key1, new_value1, this->debug_logs);
-    modify_dockerC(file_path1, key2, new_value2, this->debug_logs);
-    modify_dockerC(file_path1, key3, new_value3, this->debug_logs);
-
-    // Call modify functions to update the YAML configuration file
-    modify_yaml_list_entry(file_path2, "Active_gNBs", this->model_name,
-			   this->debug_logs);
-    modify_dockerC(file_path2, "gNB_name", this->model_name, this->debug_logs);
-    modify_dockerC(file_path2, "gNB_ID", gNB_ID, this->debug_logs);
-    modify_dockerC(file_path2, "GNB_IPV4_ADDRESS_FOR_NG_AMF", this->ip_gnb,
-		   this->debug_logs);
-    modify_dockerC(file_path2, "GNB_IPV4_ADDRESS_FOR_NGU", this->ip_gnb,
-		   this->debug_logs);
-    modify_dockerC(file_path2, "mcc", this->mcc, this->debug_logs);
-    modify_dockerC(file_path2, "mnc", this->mnc, this->debug_logs);
-    modify_dockerC(file_path2, "ipv4", this->ip_amf, this->debug_logs);
-
-    // Update the service name in the Docker Compose file
-    modify_service_name(file_path1, old_key, new_key, this->debug_logs);
-
-    // Define the Docker Compose command to run in that specific folder
-    std::string folder_path = std::string(project_path) + "/oai";
-    std::string docker_compose_command =
-	"cd " + folder_path +
-	" && docker compose -f docker-compose-gNB.yml up -d";
-    system(docker_compose_command.c_str());
-    // Reset the old service name in the Docker Compose file to be access by
-    // other gNBs
-    modify_service_name(file_path1, new_key, old_key, this->debug_logs);
-}
-
-void gNB_plugin::configureFree5gc(const char *project_path) {
-    // Define file paths for free5gc setup (unified location)
-    std::string file_path1 =
-	std::string(project_path) + "/oai/docker-compose-gNB.yml";
-    std::string file_path_override =
-	std::string(project_path) + "/oai/docker-compose-gNB.free5gc.yml";
-    std::string file_path2 =
-	std::string(project_path) + "/oai/conf/gNB_config.yaml";
-
-    // Modify base Docker Compose file (public_net only)
-    modify_dockerC(file_path1, "container_name", "oai-" + this->model_name,
-		   this->debug_logs);
-    modify_dockerC(file_path1, "ipv4_address", this->ip_gnb, this->debug_logs);
-    modify_dockerC(file_path1, "name", this->netName, this->debug_logs);
-
-    // Modify override Docker Compose file (n3_net)
-    modify_dockerC(file_path_override, "ipv4_address", this->ip_gnb_n3,
-		   this->debug_logs);
-    modify_dockerC(file_path_override, "name", this->n3_net_name,
-		   this->debug_logs);
-
-    // Update the service name in both Docker Compose files
-    const std::string old_key = "gNB";
-    const std::string new_key = this->model_name;
-    modify_service_name(file_path1, old_key, new_key, this->debug_logs);
-    modify_service_name(file_path_override, old_key, new_key, this->debug_logs);
-
-    // Modify gNB YAML configuration file
-    std::string gNB_ID = extractAndConvertToHex(this->model_name);
-
-    modify_yaml_list_entry(file_path2, "Active_gNBs", this->model_name,
-			   this->debug_logs);
-    modify_dockerC(file_path2, "gNB_name", this->model_name, this->debug_logs);
-    modify_dockerC(file_path2, "gNB_ID", gNB_ID, this->debug_logs);
-    modify_dockerC(file_path2, "GNB_IPV4_ADDRESS_FOR_NG_AMF", this->ip_gnb,
-		   this->debug_logs);
-    modify_dockerC(file_path2, "GNB_IPV4_ADDRESS_FOR_NGU", this->ip_gnb_n3,
-		   this->debug_logs);
-    modify_dockerC(file_path2, "mcc", this->mcc, this->debug_logs);
-    modify_dockerC(file_path2, "mnc", this->mnc, this->debug_logs);
-    modify_dockerC(file_path2, "ipv4", this->ip_amf, this->debug_logs);
-
-    // Launch Docker Compose for the free5gc gNB (base + override)
-    std::string folder_path = std::string(project_path) + "/oai";
-    std::string docker_compose_command =
-	"cd " + folder_path +
-	" && docker compose -f docker-compose-gNB.yml"
-	" -f docker-compose-gNB.free5gc.yml up -d";
-    system(docker_compose_command.c_str());
-
-    // Reset the service name for subsequent gNBs
-    modify_service_name(file_path1, new_key, old_key, this->debug_logs);
-    modify_service_name(file_path_override, new_key, old_key, this->debug_logs);
-}
-
-void gNB_plugin::configureOpen5gs(const char *project_path) {
-    // Define file paths for open5gs setup (unified location)
-    std::string file_path1 =
-	std::string(project_path) + "/oai/docker-compose-gNB.yml";
-    std::string file_path2 =
-	std::string(project_path) + "/oai/conf/gNB_config.yaml";
-
-    // Modify Docker Compose file
-    modify_dockerC(file_path1, "container_name", "oai-" + this->model_name,
-		   this->debug_logs);
-    modify_dockerC(file_path1, "ipv4_address", this->ip_gnb, this->debug_logs);
-    modify_dockerC(file_path1, "name", this->netName, this->debug_logs);
-
-    // Update the service name in Docker Compose
-    const std::string old_key = "gNB";
-    const std::string new_key = this->model_name;
-    modify_service_name(file_path1, old_key, new_key, this->debug_logs);
-
-    // Modify gNB YAML configuration file
-    std::string gNB_ID = extractAndConvertToHex(this->model_name);
-
-    modify_yaml_list_entry(file_path2, "Active_gNBs", this->model_name,
-			   this->debug_logs);
-    modify_dockerC(file_path2, "gNB_name", this->model_name, this->debug_logs);
-    modify_dockerC(file_path2, "gNB_ID", gNB_ID, this->debug_logs);
-    modify_dockerC(file_path2, "GNB_IPV4_ADDRESS_FOR_NG_AMF", this->ip_gnb,
-		   this->debug_logs);
-    modify_dockerC(file_path2, "GNB_IPV4_ADDRESS_FOR_NGU", this->ip_gnb,
-		   this->debug_logs);
-    modify_dockerC(file_path2, "mcc", this->mcc, this->debug_logs);
-    modify_dockerC(file_path2, "mnc", this->mnc, this->debug_logs);
-    modify_dockerC(file_path2, "ipv4", this->ip_amf, this->debug_logs);
-
-    // Launch Docker Compose for the open5gs gNB
-    std::string folder_path = std::string(project_path) + "/oai";
-    std::string docker_compose_command =
-	"cd " + folder_path +
-	" && docker compose -f docker-compose-gNB.yml up -d";
-    system(docker_compose_command.c_str());
-
-    // Reset the service name for subsequent gNBs
-    modify_service_name(file_path1, new_key, old_key, this->debug_logs);
+    const int rc = run_command(cmd, env);
+    if (rc != 0) {
+	RoboSimLogger::Log(LogLevel::ERR, "docker compose for " +
+					      this->model_name +
+					      " failed with exit status " +
+					      std::to_string(rc));
+    }
 }
 
 // Here we implement the PostUpdate function, which is called at every

@@ -1,11 +1,11 @@
 #!/bin/bash
 # Unified kill script for RoboSim5G containerized demo
-# Usage: CORE_NETWORK=oai|free5gc|open5gs ./kill.sh
+# Usage: CORE_NETWORK=oai|oai_ho|free5gc|open5gs ./kill.sh
 
 CORE_NETWORK=${CORE_NETWORK:-oai}
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEMO_DIR=$(cd "$(dirname "$0")" && pwd)
-CN_DIR="$REPO_ROOT/core_network_setup/$CORE_NETWORK"
+CN_DIR="$REPO_ROOT/core_network_setup/${CORE_NETWORK%_ho}"
 export NAME_ROBOT_1=${NAME_ROBOT_1:-"ue_turtlebot"}
 
 echo "=== Stopping RoboSim5G containerized demo ($CORE_NETWORK) ==="

@@ -1,6 +1,8 @@
 #!/bin/bash
 # Unified launch script for RoboSim5G containerized demo
-# Usage: CORE_NETWORK=oai|free5gc|open5gs|external ./launch.sh
+# Usage: CORE_NETWORK=oai|oai_ho|free5gc|open5gs|external ./launch.sh
+# (oai_ho = OAI core network + two-gNB N2 handover world; the two gNB containers
+#  are created but NOT started, an external orchestrator starts UE -> gNB1 -> gNB2)
 #
 # When CORE_NETWORK=external the script skips launching any local core network
 # containers. Configuration is read from external.env (in this directory) or
@@ -11,11 +13,13 @@ set -e
 CORE_NETWORK=${CORE_NETWORK:-oai}
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEMO_DIR=$(cd "$(dirname "$0")" && pwd)
-CN_DIR="$REPO_ROOT/core_network_setup/$CORE_NETWORK"
+# oai_ho only selects another Gazebo world, it uses the OAI core network
+CN_NAME=${CORE_NETWORK%_ho}
+CN_DIR="$REPO_ROOT/core_network_setup/$CN_NAME"
 
 # Validate CORE_NETWORK
-if [[ ! "$CORE_NETWORK" =~ ^(oai|free5gc|open5gs|external)$ ]]; then
-    echo "ERROR: CORE_NETWORK must be one of: oai, free5gc, open5gs, external (got: $CORE_NETWORK)"
+if [[ ! "$CORE_NETWORK" =~ ^(oai|oai_ho|free5gc|open5gs|external)$ ]]; then
+    echo "ERROR: CORE_NETWORK must be one of: oai, oai_ho, free5gc, open5gs, external (got: $CORE_NETWORK)"
     exit 1
 fi
 
@@ -23,7 +27,7 @@ echo "=== Starting RoboSim5G containerized demo with $CORE_NETWORK core network 
 
 # Set CN-specific environment variables
 case $CORE_NETWORK in
-    oai)
+    oai|oai_ho)
         export UE_ROUTE_SUBNET="10.0.0.0/24"
         export UE_ROUTE_GW="192.168.70.134"
         export UE_CARRIER_FREQ="3619200000"
@@ -84,7 +88,7 @@ if [ "$CORE_NETWORK" != "external" ]; then
     docker compose up -d
 
     # 2. Wait for core network readiness
-    if [ "$CORE_NETWORK" = "oai" ]; then
+    if [ "$CN_NAME" = "oai" ]; then
         ./wait_for_core_network.sh
     else
         sleep 10

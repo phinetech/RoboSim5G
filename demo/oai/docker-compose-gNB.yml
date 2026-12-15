@@ -1,18 +1,21 @@
+# Instance specific values are passed by the gNB_plugin as environment variables
+# (GNB_CONTAINER_NAME, GNB_IP, GNB_NET_NAME, GNB_CONFIG_FILE, GNB_EXTRA_ARGS,
+# GNB_HOST_PORT); the defaults below keep the file usable stand-alone.
 services:
     gNB :
         image: oaisoftwarealliance/oai-gnb:2026.w04
         privileged: true
-        container_name : oai-gNB1
+        container_name : ${GNB_CONTAINER_NAME:-oai-gNB1}
         environment:
             USE_ADDITIONAL_OPTIONS: -E --rfsim --log_config.global_log_options level,nocolor,time
             ASAN_OPTIONS: detect_leaks=0
         ports:
-            - "2021:2021"
+            - "${GNB_HOST_PORT:-2021}:2021"
         volumes:
-            - ./conf/gNB_config.yaml:/opt/oai-gnb/etc/gnb.yaml
+            - ./conf/${GNB_CONFIG_FILE:-gNB_config.yaml}:/opt/oai-gnb/etc/gnb.yaml
         networks:
             public_net:
-                ipv4_address : 192.168.70.160
+                ipv4_address : ${GNB_IP:-192.168.70.160}
         healthcheck:
             test: /bin/bash -c "pgrep nr-softmodem"
             interval: 10s
@@ -22,9 +25,9 @@ services:
             - /bin/bash
             - -c
             - |
-                /opt/oai-gnb/bin/nr-softmodem -O /opt/oai-gnb/etc/gnb.yaml -E --rfsim --log_config.global_log_options level,nocolor,time &
+                /opt/oai-gnb/bin/nr-softmodem -O /opt/oai-gnb/etc/gnb.yaml -E --rfsim --log_config.global_log_options level,nocolor,time ${GNB_EXTRA_ARGS:-} &
                 tail -f /dev/null
 networks:
     public_net:
         external: true
-        name : phine-net
+        name : ${GNB_NET_NAME:-phine-net}

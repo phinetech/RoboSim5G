@@ -4,7 +4,6 @@ services:
         privileged: true
         container_name: ${NAME_ROBOT_1}
         environment:
-            USE_ADDITIONAL_OPTIONS: -E --rfsim -r 106 --numerology 1 -C ${UE_CARRIER_FREQ:-3619200000} --rfsimulator.serveraddr ${IP_GNB} --log_config.global_log_options level,nocolor,time
             ROS_DOMAIN_ID: ${ROS_DOMAIN_ID}
             IGN_PARTITION: ${IGN_PARTITION}
         networks:
@@ -13,7 +12,7 @@ services:
             ros_gz_net:
                 ipv4_address: 192.168.73.150
         volumes:
-            - ./conf/UE_config.yaml:/opt/oai-nr-ue/etc/nr-ue.yaml
+            - ./conf/${UE_CONFIG_FILE:-UE_config.yaml}:/opt/oai-nr-ue/etc/nr-ue.yaml
         entrypoint:
             - /bin/bash
             - -c
@@ -23,7 +22,14 @@ services:
                 export ROS_DISCOVERY_SERVER="${ROS_DISCOVERY_SERVER}"
                 export IGN_IP=192.168.73.150
                 export FASTRTPS_DEFAULT_PROFILES_FILE=/app/dds.xml
-                /opt/oai-nr-ue/bin/nr-uesoftmodem -O /opt/oai-nr-ue/etc/nr-ue.yaml -E --rfsim -r 106 --numerology 1 -C ${UE_CARRIER_FREQ:-3619200000} --rfsimulator.serveraddr ${IP_GNB} --log_config.global_log_options level,nocolor,time &
+                # rfsim role: client of the gNB (default) or server (UE_RFSIM_MODE=server,
+                # used by the N2 handover demo where several gNBs connect to the UE)
+                if [ "${UE_RFSIM_MODE:-client}" = "server" ]; then
+                    RFSIM_ADDR=server
+                else
+                    RFSIM_ADDR=${IP_GNB}
+                fi
+                /opt/oai-nr-ue/bin/nr-uesoftmodem -O /opt/oai-nr-ue/etc/nr-ue.yaml -E --rfsim -r 106 --numerology 1 -C ${UE_CARRIER_FREQ:-3619200000} --rfsimulator.serveraddr $${RFSIM_ADDR} --log_config.global_log_options level,nocolor,time ${UE_EXTRA_ARGS:-} &
                 ./wait_for_ue_connected.sh
                 (
                 ros2 launch ${ROBOT_PACKAGE_NAME_1} ${ROS_GZ_BRIDGE_NAME_1}

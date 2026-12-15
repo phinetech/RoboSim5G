@@ -6,8 +6,8 @@ services:
             - ALL
         networks:
             n3_net:
-                ipv4_address : 192.168.71.160
+                ipv4_address : ${GNB_N3_IP:-192.168.71.160}
 networks:
     n3_net:
         external: true
-        name : demo-oai-n3-net
+        name : ${GNB_N3_NET_NAME:-demo-oai-n3-net}

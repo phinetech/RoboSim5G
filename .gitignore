@@ -62,3 +62,7 @@ demo/images/ue_amr/nav_stack
 core_network_setup/open5gs/db_data/*
 core_network_setup/open5gs/db_data/*
 demo_containerized/open5gs_setup/db_data/*
+
+# per-instance configuration copies written by the gNB/UE plugins
+demo/oai/conf/runtime/
+demo_containerized/oai/conf/runtime/

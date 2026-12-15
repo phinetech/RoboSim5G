@@ -67,7 +67,7 @@ EXTERNAL_ENV_FILE=/path/to/my-network.env CORE_NETWORK=external ./launch.sh
 
 ### Automatic World Selection
 
-The Gazebo world file is **automatically selected** based on the `CORE_NETWORK` environment variable. The launch file (`gazebo_launch.launch.py`) inside the simulation container reads the `CORE_NETWORK` variable and loads the corresponding world file (`world_only_oai.sdf`, `world_only_free5gc.sdf`, `world_only_open5gs.sdf`, or `world_only_external.sdf`). No manual editing of the launch file is required when switching between core networks.
+The Gazebo world file is **automatically selected** based on the `CORE_NETWORK` environment variable. The launch file (`gazebo_launch.launch.py`) inside the simulation container reads the `CORE_NETWORK` variable and loads the corresponding world file (`world_only_oai.sdf`, `world_only_oai_ho.sdf`, `world_only_free5gc.sdf`, `world_only_open5gs.sdf`, or `world_only_external.sdf`). No manual editing of the launch file is required when switching between core networks.
 
 ### RAN Docker Compose Structure
 
@@ -76,8 +76,13 @@ The `oai/` folder in this demo contains the docker-compose files for the Radio A
 - `docker-compose-gNB.yml` — Base gNB compose file, used for **all** core networks
 - `docker-compose-gNB.free5gc.yml` — Docker Compose **extension** for free5GC only (adds the N3 network interface to the gNB)
 - `docker-compose-ue.yml` — UE, RCC, DDS Discovery Server, and **simulation** containers
-- `conf/gNB_config.yaml` — gNB configuration (modified at runtime by the Gazebo gNB plugin)
-- `conf/UE_config.yaml` — UE configuration (modified at runtime by the Gazebo UE plugin)
+- `conf/gNB_config.yaml` — gNB **template** for free5GC / Open5GS (SSB 621312 = 3319.68 MHz)
+- `conf/gNB_config.oai.yaml` — gNB template for `cn_type=oai` (SSB 641280 = 3619.2 MHz, PLMN 001/01); picked automatically as `gNB_config.<cn_type>.yaml`
+- `conf/gNB_config.oai_ho.yaml` — gNB template of the two-gNB N2 handover world (neighbour list + A3 measurement config)
+- `conf/UE_config.yaml` — UE **template**
+- `conf/runtime/` — per-gNB / per-UE copies written by the plugins (git-ignored). The templates are never modified, so the git tree stays clean and restarts always begin from a known state.
+
+The compose files take all instance specific values from environment variables (with defaults), which the plugins set: gNB: `GNB_CONTAINER_NAME` (`oai-gNB1`), `GNB_IP` (`192.168.70.160`), `GNB_NET_NAME` (`phine-net`), `GNB_CONFIG_FILE` (`gNB_config.yaml`, relative to `conf/`), `GNB_EXTRA_ARGS` (empty), `GNB_HOST_PORT` (`2021`), free5GC only `GNB_N3_IP`, `GNB_N3_NET_NAME`; UE: `UE_CARRIER_FREQ` (`3619200000`), `UE_RFSIM_MODE` (`client` or `server`), `UE_CONFIG_FILE` (`UE_config.yaml`), `UE_EXTRA_ARGS` (empty). Each gNB runs in its own compose project `robosim-gnb-<name>`.
 
 ## Configuration via Volumes and `DEMO_PROJECT_PATH`
 
@@ -87,13 +92,13 @@ In the containerized demo, configuration files are **not baked into the Docker i
 
 `DEMO_PROJECT_PATH` is set by `launch.sh` to the absolute path of the `demo_containerized/` directory on the host. It is critical for all volume mounts in the docker-compose files to resolve correctly. The docker-compose files use it to mount:
 
-- **UE config**: `${DEMO_PROJECT_PATH}/oai/conf/UE_config.yaml` → `/opt/oai-nr-ue/etc/nr-ue.yaml` (inside the UE container)
-- **gNB config**: `${DEMO_PROJECT_PATH}/oai/conf/gNB_config.yaml` → `/opt/oai-gnb/etc/gnb.yaml` (inside the gNB container)
+- **UE config**: `${DEMO_PROJECT_PATH}/oai/conf/${UE_CONFIG_FILE:-UE_config.yaml}` (the plugin points it to `runtime/UE_config.<id>.yaml`) → `/opt/oai-nr-ue/etc/nr-ue.yaml` (inside the UE container)
+- **gNB config**: `${DEMO_PROJECT_PATH}/oai/conf/${GNB_CONFIG_FILE:-gNB_config.yaml}` (the plugin points it to `runtime/gNB_config.<name>.yaml`) → `/opt/oai-gnb/etc/gnb.yaml` (inside the gNB container)
 - **OAI folder**: `${DEMO_PROJECT_PATH}/oai` → `/app/oai` (inside the simulation container)
 
 ### How Plugin Configuration Works Inside the Container
 
-The simulation container has `PROJECT_PATH=/app` set internally. The Gazebo plugins (gNB_plugin and UE_plugin) read `PROJECT_PATH` and modify files under `$PROJECT_PATH/oai/` — i.e., `/app/oai/conf/gNB_config.yaml` and `/app/oai/docker-compose-gNB.yml`. Because `/app/oai` is a volume mount from the host (`${DEMO_PROJECT_PATH}/oai`), these modifications are reflected on the host filesystem.
+The simulation container has `PROJECT_PATH=/app` set internally. The Gazebo plugins (gNB_plugin and UE_plugin) read `PROJECT_PATH` and write the per-instance configuration files to `$PROJECT_PATH/oai/conf/runtime/` (templates and compose files are only read). Because `/app/oai` is a volume mount from the host (`${DEMO_PROJECT_PATH}/oai`), these files are visible to the host Docker daemon, which bind-mounts them into the gNB/UE containers.
 
 ### Docker Socket Volume
 
@@ -148,6 +153,35 @@ In the demo_containerized folder, run the kill script with the same `CORE_NETWOR
 CORE_NETWORK=oai ./kill.sh
 ```
 
+## N2 handover demo world (`CORE_NETWORK=oai_ho`)
+
+`world_only_oai_ho.sdf` extends the OAI world with **two gNBs** and prepares an N2 handover (see the
+[OAI handover tutorial](https://github.com/OPENAIRINTERFACE/openairinterface5g/blob/develop/doc/handover-tutorial.md)):
+
+| | gNB1 | gNB2 |
+|---|---|---|
+| model name / container | `gNB1` / `oai-gNB1` | `gNB2` / `oai-gNB2` |
+| pose | `0 -8 5` | `0 8 5` |
+| IP | `192.168.70.160` | `192.168.70.161` |
+| `pci` / `nr_cellid` / `ssb_bitmap` / `gnb_id` | `0` / `12345678` / `1` / `0xe00` | `1` / `11111111` / `2` / `0xe01` |
+
+Both cells use SSB 641280 / point A 640008 (3619.2 MHz), PLMN 001/01, template `conf/gNB_config.oai_ho.yaml`
+(neighbour list for both cells, A2 disabled, A3 offset 10). The **UE is the RF simulator server**
+(`rfsim_server_mode`, `--rfsimulator.serveraddr server`), both gNBs are clients (`rfsim_server_ip` = `192.168.70.150`) and
+expose the OAI telnet CI module on `<gNB IP>:9090`.
+
+The plugins only **create** the gNB containers (`autostart=false`); the UE container is started immediately.
+Start order (an external orchestrator or by hand): the UE must be up first, then gNB1, wait until the UE is attached, then gNB2:
+
+    docker start oai-gNB1          # wait for the UE to register
+    docker start oai-gNB2
+    # trigger the handover gNB1 -> gNB2 (neighbour PCI 1, UE id 1):
+    echo "ci trigger_n2_ho 1,1" | nc 192.168.70.160 9090
+
+`launch.sh` / `kill.sh` accept `CORE_NETWORK=oai_ho` (OAI core network + this world). The `ue_amr` image is **not** built by the
+plugin in this world (`skip_image_build`), build it beforehand.
+The plugin parameters are documented in the top level `README.md`.
+
 ## Modify gNB parameters
 
 Inside the world file for your chosen CN, change the gNB parameters. The world files are located in `images/simulation/gazebo_launch/src/ign_turtlebot/worlds/`:
@@ -155,6 +189,7 @@ Inside the world file for your chosen CN, change the gNB parameters. The world f
 - `world_only_oai.sdf` — For OAI
 - `world_only_free5gc.sdf` — For free5GC
 - `world_only_open5gs.sdf` — For Open5GS
+- `world_only_oai_ho.sdf` — For OAI with **two gNBs** (N2 handover, see below)
 
 ```xml
 <include>
@@ -271,7 +306,7 @@ The key directories for customization are all under `images/simulation/`:
 
 The `oai/` folder (at `demo_containerized/oai/`, mounted into the simulation container as `/app/oai`) contains:
 - `docker-compose-gNB.yml` / `docker-compose-ue.yml` — Control how the gNB and UE containers are launched, their networks, volumes, and entrypoints. Modify these to change container behavior (e.g., add environment variables, change network settings).
-- `conf/gNB_config.yaml` / `conf/UE_config.yaml` — 5G configuration files modified at runtime by the plugins.
+- `conf/gNB_config*.yaml` / `conf/UE_config.yaml` — 5G configuration templates; the plugins write per-instance copies to `conf/runtime/`.
 
 ### Minimal Customization (Let the Plugins Handle Everything)
 

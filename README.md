@@ -266,6 +266,12 @@ If you modify the source code, rebuild the plugin using:
 cd path/phine-plugins && colcon build
 ```
 
+The `.so` files shipped in `demo/` and `demo_containerized/` are prebuilt. To rebuild them
+inside the ROS 2 Humble + Gazebo Fortress toolchain of the `simulation` image and install
+them in both trees run `demo_containerized/build_plugins.sh`. The helpers that generate
+the configuration/compose parameters have a stand-alone unit test
+(`test_config_gen`, run by `ctest` in `phine-plugins/build/phine_plugins`).
+
 _Some warning messages may appear during the build — they can usually be ignored unless they block functionality._
 
 ---
@@ -274,25 +280,24 @@ _Some warning messages may appear during the build — they can usually be ignor
 
 #### At **Load Time**, the plugin:
 
-- Modifies configuration files for the gNB container:
-    
-    - `docker-compose-gNB.yml`
-        
-    - `gNB_config.yaml`
-        
-    
-    Changes include:
-    
-    - Docker network name
-        
-    - gNB IP address
-        
-    - AMF IP address
-        
-- Launches the gNB container
-    
+- Writes a **per-gNB copy** of the gNB configuration to
+  `$PROJECT_PATH/oai/conf/runtime/gNB_config.<name>.yaml`. The tracked templates
+  (`oai/conf/gNB_config*.yaml`) are only read and never modified. The template is
+  `gNB_config.<cn_type>.yaml` if it exists (`oai`), otherwise `gNB_config.yaml`
+  (free5GC / Open5GS), or the file given by `config_template`.
+
+    The copy contains: gNB name / ID, gNB IP, AMF IP, MCC/MNC and (optionally) PCI,
+    NR cell id, SSB burst bitmap and the rfsim server address.
+
+- Starts the gNB container in its **own docker compose project**
+  (`robosim-gnb-<name>`). Nothing in `docker-compose-gNB.yml` is edited; the
+  instance specific values are passed as environment variables
+  (`GNB_CONTAINER_NAME`, `GNB_IP`, `GNB_NET_NAME`, `GNB_CONFIG_FILE`,
+  `GNB_EXTRA_ARGS`, `GNB_HOST_PORT`, and for free5GC `GNB_N3_IP`,
+  `GNB_N3_NET_NAME`), each with a default in the compose file. Several gNBs can
+  therefore be configured without sharing mutable files.
+
 - Optionally sends debug information
-    
 
 #### At **Runtime**, the plugin:
 
@@ -351,6 +356,19 @@ Add the following to your `world-file.sdf` to include the gNB:
 | `debug`               | Set to `true` to enable plugin debug output                                                      |
 | `mobile_country_code` | MCC used for registration, must match value in AMF config                                        |
 | `mobile_network_code` | MNC used for registration, must match value in AMF config                                        |
+| `pci` *(optional)*    | Physical cell id written to `servingCellConfigCommon.physCellId` (default: value of the template) |
+| `nr_cellid` *(optional)* | NR cell identity written to `gNBs[0].nr_cellid` (default: value of the template)               |
+| `ssb_bitmap` *(optional)* | `ssb_PositionsInBurst_Bitmap` (cells of an N2 handover setup need different values, e.g. `1` and `2`) |
+| `gnb_id` *(optional)* | Explicit `gNB_ID` (decimal or `0x` hex). Default: derived from the trailing number of the model name (`gNB1` -> `0x1`). Must match the `neighbour_list` of the template (`0xe00` / `0xe01` in the handover demo) |
+| `rfsim_server_ip` *(optional)* | If set, the gNB runs the RF simulator as a **client** of this IP (`--rfsimulator.serveraddr <ip>`); the UE must run as server (`rfsim_server_mode`) |
+| `telnet_port` *(optional)* | If set (and not `0`), the OAI telnet server with the `ci` module is started on `IP_GNB:<port>` (e.g. `ci trigger_n2_ho <neighbour_pci>,<ue_id>`). Default: off |
+| `autostart` *(optional)* | `true` (default): start the container (`up -d`). `false`: only create it (`up --no-start`) so an external orchestrator starts it later (`docker start oai-<name>`) |
+| `config_template` *(optional)* | File name (in `$PROJECT_PATH/oai/conf`) of the gNB template. Default: `gNB_config.<cn_type>.yaml` if present, else `gNB_config.yaml` |
+
+> **Frequencies.** `gNB_config.oai.yaml` uses SSB ARFCN 641280 (3619.2 MHz, point A 640008) and
+> the UE plugin starts the OAI UE with `-C 3619200000` for `cn_type=oai`;
+> `gNB_config.yaml` (free5GC / Open5GS) uses SSB 621312 (3319.68 MHz) and `-C 3319680000`.
+> Keep both in sync if you change one of them (the UE plugin accepts `carrier_freq_hz`).
 
 ---
 
@@ -579,17 +597,17 @@ The Discovery Server IP must match the value in both the UE plugin `<ros_discove
 
 When the plugin is loaded, it performs the following steps:
 
-- **Modifies configuration files for the UE** in `$PROJECT_PATH/oai`, specifically:
-    
-    - `docker-compose-ue.yml`
-        
-    - `oai/conf/UE_config.yaml`
+- **Writes a per-UE copy of the UE configuration** (`$PROJECT_PATH/oai/conf/runtime/UE_config.<robot_id>.yaml`)
+  from `oai/conf/UE_config.<cn_type>.yaml` / `UE_config.yaml` (or `config_template`);
+  the tracked template is never modified. The compose file is not edited either, the
+  values are passed to `docker compose` as environment variables (`NAME_ROBOT_<id>`,
+  `IP_GNB`, `IP_ROBOT_<id>`, `UE_CARRIER_FREQ`, `UE_RFSIM_MODE`, `UE_CONFIG_FILE`, ...).
 - **Copies the user robot workspace** inside the `$PROJECT_PATH/images/ue_amr` folder, which should contain:
 
 	- robot logic launch file
 	
 	- ros_gz_bridge launch file
-- **Builds the `ue-amr` Docker image**, which contains:
+- **Builds the `ue_amr` Docker image** (skipped if `skip_image_build` is `true` and the image already exists), which contains:
     
     - A continuously running 5G UE process
         
@@ -763,6 +781,10 @@ To add the UE plugin to your SDF world file, include:
 | `ros_gz_bridge_name`        | Name of the launch file for the ROS-Gazebo bridge                           |
 | `robot_launch_file_name`    | ROS 2 launch file for robot logic (e.g., navigation)                        |
 | `ros_discovery_server`      | IP and port of the Fast DDS discovery server (e.g., `192.168.70.159:11811`) |
+| `rfsim_server_mode` *(optional)* | `true`: the UE is the RF simulator **server** (`--rfsimulator.serveraddr server`) and the gNBs connect to it as clients. Needed for N2 handover with two gNBs. Default `false` (UE is client of `ip_gnb`) |
+| `carrier_freq_hz` *(optional)* | UE DL carrier (`-C`). Default: `3619200000` for `cn_type=oai`, `3319680000` for `free5gc` / `open5gs`. Must match the SSB of the gNB template |
+| `skip_image_build` *(optional)* | `true`: do not `docker build` the `ue_amr` image if it already exists (pre-built by the demo). Default `false` |
+| `config_template` *(optional)* | UE template in `$PROJECT_PATH/oai/conf`. Default: `UE_config.<cn_type>.yaml` if present, else `UE_config.yaml` |
 
 ---
 
@@ -914,7 +936,7 @@ This is particularly useful during simulation development and testing, where you
 #### UE Power Plugin
 
 Works similarly to the gNB plugin, but controls the `nr-uesoftmodem` process in the UE container:
-- Uses `.yaml` file with frequency `3319680000` Hz
+- Uses `.yaml` file with the hard-coded frequency `3319680000` Hz and the UE as RF simulator *client*: for `cn_type=oai` (3619.2 MHz) or the two-gNB handover world (UE = server) restart the UE with `docker exec`/the compose file instead
 - Requires the **gNB IP address** to establish the RF simulator connection
 
 ---

@@ -78,8 +78,9 @@ The `oai/` folder in this demo contains the docker-compose files for the Radio A
 - `docker-compose-gNB.yml` — Base gNB compose file, used for **all** core networks
 - `docker-compose-gNB.free5gc.yml` — Docker Compose **extension** for free5GC only (adds the N3 network interface to the gNB)
 - `docker-compose-ue.yml` — UE, RCC, and DDS Discovery Server containers
-- `conf/gNB_config.yaml` — gNB configuration (modified at runtime by the Gazebo gNB plugin)
-- `conf/UE_config.yaml` — UE configuration (modified at runtime by the Gazebo UE plugin)
+- `conf/gNB_config.yaml` — gNB template for free5GC / Open5GS (SSB 621312, 3319.68 MHz); `conf/gNB_config.oai.yaml` — template for OAI (SSB 641280, 3619.2 MHz); `conf/gNB_config.oai_ho.yaml` — two-gNB N2 handover template (`world_only_oai_ho.sdf`, see `demo_containerized/README.md`)
+- `conf/UE_config.yaml` — UE template
+- `conf/runtime/` — per-gNB / per-UE copies written by the Gazebo plugins (git-ignored); the templates themselves are never modified
 
 ## Changing Plugin path
 

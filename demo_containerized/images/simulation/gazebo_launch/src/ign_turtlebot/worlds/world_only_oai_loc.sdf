@@ -82,25 +82,25 @@
     <include>
       <uri>model://phine_gNB</uri>
       <name>gNB1</name>
-      <pose>-7 -10.5 5 0 0 0</pose>
+      <pose>-6 -8 5 0 0 0</pose>
     </include>
 
     <include>
       <uri>model://phine_gNB</uri>
       <name>gNB2</name>
-      <pose>7.3 -10.5 5 0 0 0</pose>
+      <pose>6 -8 5 0 0 0</pose>
     </include>
 
     <include>
       <uri>model://phine_gNB</uri>
       <name>gNB3</name>
-      <pose>7.3 10.65 5 0 0 0</pose>
+      <pose>6 8 5 0 0 0</pose>
     </include>
 
     <include>
       <uri>model://phine_gNB</uri>
       <name>gNB4</name>
-      <pose>-7 10.65 5 0 0 0</pose>
+      <pose>-6 8 5 0 0 0</pose>
     </include>
 
   </world>

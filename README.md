@@ -364,6 +364,12 @@ Add the following to your `world-file.sdf` to include the gNB:
 | `telnet_port` *(optional)* | If set (and not `0`), the OAI telnet server with the `ci` module is started on `IP_GNB:<port>` (e.g. `ci trigger_n2_ho <neighbour_pci>,<ue_id>`). Default: off |
 | `autostart` *(optional)* | `true` (default): start the container (`up -d`). `false`: only create it (`up --no-start`) so an external orchestrator starts it later (`docker start oai-<name>`) |
 | `config_template` *(optional)* | File name (in `$PROJECT_PATH/oai/conf`) of the gNB template. Default: `gNB_config.<cn_type>.yaml` if present, else `gNB_config.yaml` |
+| `gnb_image` *(optional)* | Docker image of the gNB (`GNB_IMAGE` of the compose file). Default `oaisoftwarealliance/oai-gnb:2026.w04` |
+| `gnb_extra_args` *(optional)* | Extra `nr-softmodem` options appended to the command line (letters, digits and `_./:=- []` only). When they use the array form `--rfsimulator.[0].*`, the plugin writes `serveraddr` in that form too |
+| `trp_id` *(optional)* | Positioning (NRPPa UL-TDoA): TRP id of this gNB. Setting it fills `positioning_config` of the gNB config: `TRPIDs`, `TRPxAxis/yAxis/zAxis` (mm) and `isServinggNB` |
+| `trp_offset` *(optional)* | `"x y z"` in metres, added to the world position of the gNB model to get the TRP position (default `0 0 0`). Use it to express the TRPs in the LMF's frame (the localization demo uses `6 8 -5`: TRP frame = Gazebo + (6, 8), antennas on the floor) |
+| `serving_gnb` *(optional)* | `true`/`false`: value of `isServinggNB` (needs `trp_id`) |
+| `host_port` *(optional)* | Host port published for this gNB (default `2020 + N` for `gNB<N>`) |
 
 > **Frequencies.** `gNB_config.oai.yaml` uses SSB ARFCN 641280 (3619.2 MHz, point A 640008) and
 > the UE plugin starts the OAI UE with `-C 3619200000` for `cn_type=oai`;
@@ -785,6 +791,8 @@ To add the UE plugin to your SDF world file, include:
 | `carrier_freq_hz` *(optional)* | UE DL carrier (`-C`). Default: `3619200000` for `cn_type=oai`, `3319680000` for `free5gc` / `open5gs`. Must match the SSB of the gNB template |
 | `skip_image_build` *(optional)* | `true`: do not `docker build` the `ue_amr` image if it already exists (pre-built by the demo). Default `false` |
 | `config_template` *(optional)* | UE template in `$PROJECT_PATH/oai/conf`. Default: `UE_config.<cn_type>.yaml` if present, else `UE_config.yaml` |
+| `robot_image` *(optional)* | Docker image of the robot container that runs the UE (`ROBOT_IMAGE`). Default `ue_amr`. The localization demo uses `ue_amr_loc` (ue_amr with the current OAI UE) |
+| `ue_extra_args` *(optional)* | Extra `nr-uesoftmodem` options appended to the command line (same character set as `gnb_extra_args`); with `--rfsimulator.[0].*` options the container uses `--rfsimulator.[0].serveraddr` as well |
 
 ---
 

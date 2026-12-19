@@ -343,6 +343,14 @@ std::string expand_env_vars(const std::string &in);
 /// @brief Returns true when @p ip is a valid dotted-quad IPv4 address.
 bool is_valid_ipv4(const std::string &ip);
 
+/// @brief Docker image reference made of [A-Za-z0-9_./:@-] only (empty is valid
+/// = not set).
+bool is_safe_image_name(const std::string &s);
+
+/// @brief Command line options: no shell metacharacters (empty is valid = not
+/// set).
+bool is_safe_args(const std::string &s);
+
 /// @brief Returns true when @p s is non-empty and consists of decimal digits.
 bool is_decimal_string(const std::string &s);
 
@@ -408,6 +416,11 @@ struct GnbConfigParams {
     std::string nr_cellid;	 ///< empty = keep value of the template
     std::string ssb_bitmap;	 ///< empty = keep value of the template
     std::string rfsim_server_ip; ///< empty = keep rfsimulator.serveraddr
+    // positioning_config of the template (all empty = keep the template).
+    // Positions in millimetres.
+    std::string trp_id;
+    std::string trp_x_mm, trp_y_mm, trp_z_mm;
+    bool serving_gnb{false};
 };
 
 /// @brief Writes a gNB configuration derived from @p template_path.

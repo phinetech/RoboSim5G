@@ -138,6 +138,14 @@ void UE_plugin::Configure(const gz::sim::Entity &_entity,
 			      this->carrier_freq_hz);
     GetOptionalParamIfPresent(sdfClone, "config_template",
 			      this->config_template);
+    GetOptionalParamIfPresent(sdfClone, "robot_image", this->robot_image);
+    GetOptionalParamIfPresent(sdfClone, "ue_extra_args", this->ue_extra_args);
+    if (!is_safe_image_name(this->robot_image) ||
+	!is_safe_args(this->ue_extra_args)) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Invalid robot_image or ue_extra_args");
+	return;
+    }
     std::string temp_flag;
     if (GetOptionalParamIfPresent(sdfClone, "rfsim_server_mode", temp_flag) &&
 	!try_string_to_bool(temp_flag, this->rfsim_server_mode)) {
@@ -194,17 +202,21 @@ void UE_plugin::configureUe(const std::string &project_path) {
 	    : (this->cn_type == "oai" ? "3619200000" : "3319680000");
 
     // Build the UE image unless the caller pre-built it
+    const std::string robot_image =
+	this->robot_image.empty() ? "ue_amr" : this->robot_image;
     bool build_image = true;
-    if (this->skip_image_build) {
-	if (run_command({"docker", "image", "inspect", "ue_amr"}, {}, true) ==
-	    0) {
+    if (this->skip_image_build || !this->robot_image.empty()) {
+	if (run_command({"docker", "image", "inspect", robot_image}, {},
+			true) == 0) {
 	    RoboSimLogger::Log(LogLevel::INFO,
-			       "Image ue_amr exists, skipping its build");
+			       "Image " + robot_image +
+				   " exists, skipping its build");
 	    build_image = false;
 	} else {
 	    RoboSimLogger::Log(LogLevel::WARN,
-			       "skip_image_build is set but image ue_amr does "
-			       "not exist, building it");
+			       "skip_image_build is set but image " +
+				   robot_image +
+				   " does not exist, building ue_amr");
 	}
     }
     if (build_image) {
@@ -272,7 +284,9 @@ void UE_plugin::configureUe(const std::string &project_path) {
 	{"ROS_DISCOVERY_SERVER", this->ros_discovery_server},
 	{"UE_CARRIER_FREQ", carrier},
 	{"UE_RFSIM_MODE", this->rfsim_server_mode ? "server" : "client"},
-	{"UE_CONFIG_FILE", runtime_rel}};
+	{"UE_CONFIG_FILE", runtime_rel},
+	{"ROBOT_IMAGE", robot_image},
+	{"UE_EXTRA_ARGS", this->ue_extra_args}};
     const int rc = run_command({"docker", "compose", "-f",
 				oai_dir + "/docker-compose-ue.yml", "up",
 				"robot_" + id, "-d"},

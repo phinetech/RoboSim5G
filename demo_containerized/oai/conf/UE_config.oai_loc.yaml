@@ -1,0 +1,56 @@
+# UE template for the localization demo (UE = rfsim server, the four gNBs connect to it as clients).
+# Used by UE_plugin with <config_template>UE_config.oai_loc.yaml</config_template>; the plugin writes a per-UE copy to conf/runtime/.
+# Extra nr-uesoftmodem options (set in the SDF as ue_extra_args):
+#   --band 78 --ue-nb-ant-rx 1 --ue-nb-ant-tx 1 --rfsimulator.options chanmod --rfsimulator.modelname modellist_rfsimu_1
+uicc0:
+  dnn : oai
+  imsi : 208950000000031
+  key : 0C0A34601D4F07677303652C0462535B
+  opc : 63bfa50ee6523365ff14c1f45f88737d
+  nssai_sst : 1
+
+# As rfsim server the UE looks up one DL channel model per connected gNB (rfsimu_channel_ue0..ue3), so all four are defined;
+# a missing one makes the server share ue0 between sockets and the UE crashes when the second gNB connects.
+#
+# rfsimulator options are on the command line (see ue_extra_args in the SDF): the current OAI YAML reader crashes on an
+# rfsimulator: block. Only the channel model list is read from this file.
+
+channelmod:
+  max_chan: 10
+  modellist: modellist_rfsimu_1
+  modellist_rfsimu_1:
+    - model_name: rfsimu_channel_enB0
+      type: AWGN
+      ploss_dB: 0
+      noise_power_dB: -100
+      forgetfact: 0
+      offset: 0
+      ds_tdl: 0
+    - model_name: rfsimu_channel_ue0
+      type: Rice1
+      ploss_dB: 0
+      noise_power_dB: -100
+      forgetfact: 0
+      offset: 0
+      ds_tdl: 0
+    - model_name: rfsimu_channel_ue1
+      type: Rice1
+      ploss_dB: 0
+      noise_power_dB: -100
+      forgetfact: 0
+      offset: 0
+      ds_tdl: 0
+    - model_name: rfsimu_channel_ue2
+      type: Rice1
+      ploss_dB: 0
+      noise_power_dB: -100
+      forgetfact: 0
+      offset: 0
+      ds_tdl: 0
+    - model_name: rfsimu_channel_ue3
+      type: Rice1
+      ploss_dB: 0
+      noise_power_dB: -100
+      forgetfact: 0
+      offset: 0
+      ds_tdl: 0

@@ -48,6 +48,11 @@ static void test_helpers() {
 	  !is_valid_ipv4("a;b") && !is_valid_ipv4(""));
     CHECK(is_decimal_string("12") && !is_decimal_string("") &&
 	  !is_decimal_string("1a"));
+    CHECK(is_safe_image_name("robosim/oai-gnb:pos") && is_safe_image_name("") &&
+	  !is_safe_image_name("a;b") && !is_safe_image_name("a b"));
+    CHECK(is_safe_args("--telnetsrv --band 78") && is_safe_args("") &&
+	  !is_safe_args("a;b") && !is_safe_args("$(x)") &&
+	  !is_safe_args("a|b"));
     CHECK(is_number_string("0xe00") && is_number_string("7") &&
 	  !is_number_string("0x") && !is_number_string("0xg1"));
     CHECK(generate_ips_from_subnet("10.0.0.0/24").size() == 254);
@@ -210,6 +215,79 @@ static void test_ue(const std::string &conf, const std::string &tmp) {
     CHECK(slurp(tmpl) == before);
 }
 
+// localization (positioning) templates: TRP id / position / serving flag are
+// set per gNB
+static void test_loc(const std::string &conf, const std::string &tmp) {
+    const std::string gt = conf + "/gNB_config.oai_loc.yaml";
+    const std::string ut = conf + "/UE_config.oai_loc.yaml";
+    if (!std::filesystem::exists(gt)) {
+	return; // the host demo directory has no localization templates
+    }
+    const std::string before = slurp(gt);
+    GnbConfigParams p;
+    p.model_name = "gNB3";
+    p.gnb_id = "0xe05";
+    p.ip_gnb = p.ngu_ip = "192.168.70.156";
+    p.ip_amf = "192.168.70.132";
+    p.mcc = "208";
+    p.mnc = "95";
+    p.pci = "2";
+    p.nr_cellid = "918785";
+    p.ssb_bitmap = "1";
+    p.rfsim_server_ip = "192.168.70.150";
+    p.trp_id = "13";
+    p.trp_x_mm = "12000";
+    p.trp_y_mm = "16000";
+    p.trp_z_mm = "0";
+    p.serving_gnb = false;
+    const std::string out = tmp + "/runtime/gNB_config.loc3.yaml";
+    CHECK(generate_gnb_config(gt, out, p, false));
+    YAML::Node y = YAML::LoadFile(out);
+    auto g = y["gNBs"][0];
+    CHECK(g["gNB_ID"].as<std::string>() == "0xe05");
+    CHECK(g["nr_cellid"].as<std::string>() == "918785");
+    CHECK(g["plmn_list"][0]["mcc"].as<std::string>() == "208");
+    CHECK(g["do_SRS"].as<std::string>() == "periodic");
+    auto pc = y["positioning_config"][0];
+    CHECK(pc["TRPIDs"].size() == 1 && pc["TRPIDs"][0].as<int>() == 13);
+    CHECK(pc["TRPxAxis"][0].as<int>() == 12000);
+    CHECK(pc["TRPyAxis"][0].as<int>() == 16000);
+    CHECK(pc["TRPzAxis"][0].as<int>() == 0);
+    CHECK(pc["isServinggNB"].as<int>() == 0);
+    CHECK(pc["NumTRPs"].as<int>() == 1);
+    // rfsim options are command line arguments (the YAML reader crashes on an
+    // rfsimulator: block)
+    CHECK(!y["rfsimulator"]);
+    CHECK(y["channelmod"]["modellist_rfsimu_1"].size() == 2);
+    // serving gNB, and no TRP parameters = template untouched
+    p.trp_id = "11";
+    p.trp_x_mm = p.trp_y_mm = "0";
+    p.serving_gnb = true;
+    CHECK(generate_gnb_config(gt, out, p, false));
+    y = YAML::LoadFile(out);
+    CHECK(y["positioning_config"][0]["isServinggNB"].as<int>() == 1);
+    CHECK(y["positioning_config"][0]["TRPIDs"][0].as<int>() == 11);
+    p.trp_id.clear();
+    CHECK(generate_gnb_config(gt, out, p, false));
+    CHECK(
+	YAML::LoadFile(out)["positioning_config"][0]["TRPxAxis"][0].as<int>() ==
+	0);
+    CHECK(slurp(gt) == before);
+
+    UeConfigParams u{"208950000000031",
+		     "0C0A34601D4F07677303652C0462535B",
+		     "63bfa50ee6523365ff14c1f45f88737d",
+		     "oai",
+		     "1",
+		     "no"};
+    const std::string uo = tmp + "/runtime/UE_config.loc.yaml";
+    CHECK(generate_ue_config(ut, uo, u, false));
+    YAML::Node z = YAML::LoadFile(uo);
+    CHECK(z["uicc0"]["imsi"].as<std::string>() == "208950000000031");
+    CHECK(!z["rfsimulator"]);
+    CHECK(z["channelmod"]["modellist_rfsimu_1"].size() == 2);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
 	std::cerr << "usage: " << argv[0] << " <conf dir>" << std::endl;
@@ -222,6 +300,7 @@ int main(int argc, char **argv) {
     test_helpers();
     test_gnb(argv[1], tmp);
     test_ue(argv[1], tmp);
+    test_loc(argv[1], tmp);
     std::filesystem::remove_all(tmp);
     std::cout << (failures ? "FAILED" : "ALL TESTS PASSED") << std::endl;
     return failures ? 1 : 0;

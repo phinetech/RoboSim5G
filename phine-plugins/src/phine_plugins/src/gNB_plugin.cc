@@ -148,6 +148,20 @@ void gNB_plugin::Configure(const gz::sim::Entity &_entity,
     GetOptionalParamIfPresent(sdfClone, "telnet_port", this->telnet_port);
     GetOptionalParamIfPresent(sdfClone, "config_template",
 			      this->config_template);
+    GetOptionalParamIfPresent(sdfClone, "gnb_image", this->gnb_image);
+    GetOptionalParamIfPresent(sdfClone, "gnb_extra_args", this->gnb_extra_args);
+    GetOptionalParamIfPresent(sdfClone, "trp_id", this->trp_id);
+    GetOptionalParamIfPresent(sdfClone, "host_port", this->host_port);
+    GetOptionalParamIfPresent(sdfClone, "trp_offset", this->trp_offset);
+    std::string temp_serving;
+    if (GetOptionalParamIfPresent(sdfClone, "serving_gnb", temp_serving) &&
+	!try_string_to_bool(temp_serving, this->serving_gnb)) {
+	RoboSimLogger::Log(LogLevel::ERR,
+			   "Invalid boolean for serving_gnb: " + temp_serving);
+	return;
+    }
+    // the TRP position is the pose of the model in the world (+ trp_offset)
+    this->world_pos = gz::sim::worldPose(_entity, _ecm).Pos();
     std::string temp_autostart;
     if (GetOptionalParamIfPresent(sdfClone, "autostart", temp_autostart) &&
 	!try_string_to_bool(temp_autostart, this->autostart)) {
@@ -162,6 +176,10 @@ void gNB_plugin::Configure(const gz::sim::Entity &_entity,
 	(!this->ssb_bitmap.empty() && !is_number_string(this->ssb_bitmap)) ||
 	(!this->gnb_id.empty() && !is_number_string(this->gnb_id)) ||
 	(!this->telnet_port.empty() && !is_decimal_string(this->telnet_port)) ||
+	(!this->trp_id.empty() && !is_decimal_string(this->trp_id)) ||
+	(!this->host_port.empty() && !is_decimal_string(this->host_port)) ||
+	!is_safe_image_name(this->gnb_image) ||
+	!is_safe_args(this->gnb_extra_args) ||
 	(!this->rfsim_server_ip.empty() &&
 	 !is_valid_ipv4(this->rfsim_server_ip)) ||
 	!is_valid_ipv4(this->ip_gnb)) {
@@ -229,6 +247,32 @@ void gNB_plugin::configureGnb(const std::string &project_path) {
     cfg.nr_cellid = this->nr_cellid;
     cfg.ssb_bitmap = this->ssb_bitmap;
     cfg.rfsim_server_ip = this->rfsim_server_ip;
+    if (!this->trp_id.empty()) {
+	// TRP position = world pose of the model + trp_offset, in millimetres
+	double off[3] = {0, 0, 0};
+	if (!this->trp_offset.empty()) {
+	    std::istringstream is(this->trp_offset);
+	    if (!(is >> off[0] >> off[1] >> off[2])) {
+		RoboSimLogger::Log(LogLevel::ERR,
+				   "Invalid trp_offset '" + this->trp_offset +
+				       "', expected \"x y z\" in metres");
+		return;
+	    }
+	}
+	const auto mm = [](double v) {
+	    return std::to_string(static_cast<long>(std::lround(v * 1000.0)));
+	};
+	cfg.trp_id = this->trp_id;
+	cfg.trp_x_mm = mm(this->world_pos.X() + off[0]);
+	cfg.trp_y_mm = mm(this->world_pos.Y() + off[1]);
+	cfg.trp_z_mm = mm(this->world_pos.Z() + off[2]);
+	cfg.serving_gnb = this->serving_gnb;
+	RoboSimLogger::Log(
+	    LogLevel::INFO,
+	    "TRP " + cfg.trp_id + " at (" + cfg.trp_x_mm + ", " + cfg.trp_y_mm +
+		", " + cfg.trp_z_mm +
+		") mm, serving gNB: " + (cfg.serving_gnb ? "yes" : "no"));
+    }
     RoboSimLogger::Log(LogLevel::INFO, "Using gNB template " + tmpl);
     if (!generate_gnb_config(tmpl, runtime_cfg, cfg, this->debug_logs)) {
 	RoboSimLogger::Log(LogLevel::ERR,
@@ -246,10 +290,29 @@ void gNB_plugin::configureGnb(const std::string &project_path) {
     env["GNB_CONFIG_FILE"] = runtime_rel;
     env["GNB_EXTRA_ARGS"] = build_gnb_extra_args(
 	this->rfsim_server_ip, this->telnet_port, this->ip_gnb);
+    if (!this->gnb_extra_args.empty()) {
+	// the array form of the rfsimulator options (--rfsimulator.[0].*) must
+	// not be mixed with the plain one: serveraddr has to follow suit
+	if (this->gnb_extra_args.find("--rfsimulator.[0].") !=
+	    std::string::npos) {
+	    const std::string plain = "--rfsimulator.serveraddr";
+	    auto pos = env["GNB_EXTRA_ARGS"].find(plain);
+	    if (pos != std::string::npos) {
+		env["GNB_EXTRA_ARGS"].replace(pos, plain.size(),
+					      "--rfsimulator.[0].serveraddr");
+	    }
+	}
+	env["GNB_EXTRA_ARGS"] += " " + this->gnb_extra_args;
+    }
+    if (!this->gnb_image.empty()) {
+	env["GNB_IMAGE"] = this->gnb_image;
+    }
     // the compose file publishes a host port per gNB: keep gNB<N> on 2020+N
     // (gNB1 -> 2021 as before) so several gNBs do not collide
     const std::string hex_id = extractAndConvertToHex(this->model_name);
-    if (!hex_id.empty()) {
+    if (!this->host_port.empty()) {
+	env["GNB_HOST_PORT"] = this->host_port;
+    } else if (!hex_id.empty()) {
 	const unsigned long n = std::stoul(hex_id, nullptr, 16);
 	if (n < 40000) {
 	    env["GNB_HOST_PORT"] = std::to_string(2020 + n);

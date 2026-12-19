@@ -948,6 +948,21 @@ bool is_valid_ipv4(const std::string &ip) {
     return inet_pton(AF_INET, ip.c_str(), &addr) == 1;
 }
 
+bool is_safe_image_name(const std::string &s) {
+    return std::all_of(s.begin(), s.end(), [](unsigned char c) {
+	return std::isalnum(c) != 0 || c == '_' || c == '.' || c == '/' ||
+	       c == ':' || c == '@' || c == '-';
+    });
+}
+
+bool is_safe_args(const std::string &s) {
+    return std::all_of(s.begin(), s.end(), [](unsigned char c) {
+	return std::isalnum(c) != 0 || c == '_' || c == '.' || c == '/' ||
+	       c == ':' || c == '=' || c == '-' || c == ' ' || c == '[' ||
+	       c == ']';
+    });
+}
+
 bool is_decimal_string(const std::string &s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) {
 	return std::isdigit(c) != 0;
@@ -1093,7 +1108,9 @@ bool modify_yaml_path(const std::string &file_path,
 	}
 	node = child;
     }
-    if (!node.IsScalar()) {
+    // a one-line flow sequence ("[11]") is replaced as a whole, like a scalar
+    if (!node.IsScalar() &&
+	!(node.IsSequence() && node.Style() == YAML::EmitterStyle::Flow)) {
 	RoboSimLogger::Log(LogLevel::ERR,
 			   "Path is not a scalar in YAML: " + path_str +
 			       " in file: " + file_path);
@@ -1234,6 +1251,18 @@ bool generate_gnb_config(const std::string &template_path,
     if (!p.rfsim_server_ip.empty()) {
 	modify_yaml_path(out_path, {"rfsimulator", "serveraddr"},
 			 p.rfsim_server_ip, debug, false);
+    }
+    if (!p.trp_id.empty()) {
+	const auto pos = [&](const std::string &key, const std::string &v) {
+	    modify_yaml_path(out_path, {"positioning_config", "0", key},
+			     "[" + v + "]", debug);
+	};
+	pos("TRPIDs", p.trp_id);
+	pos("TRPxAxis", p.trp_x_mm);
+	pos("TRPyAxis", p.trp_y_mm);
+	pos("TRPzAxis", p.trp_z_mm);
+	modify_yaml_path(out_path, {"positioning_config", "0", "isServinggNB"},
+			 p.serving_gnb ? "1" : "0", debug);
     }
     return true;
 }

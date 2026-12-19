@@ -51,7 +51,48 @@
             <projection_type>perspective</projection_type>
         </camera>
     </gui>
-    <!-- UE/robot and gNB containers are started by the demo scenario (no RoboSim5G plugins here) -->
+    <!-- Localization demo (UL-TDoA, NRPPa): the UE is the rfsim *server*, the four gNBs (the corners of the 12 x 16 m
+         room) connect to it as rfsim *clients*. Same pattern as world_only_oai_ho.sdf. The UE runs in the robot container
+         (image ue_amr_loc = ue_amr with the current OAI UE, see Robosim-deployment demo/scenarios/localization/images/robot-ue); gNB1 is the serving gNB, the others only measure (TRPs). All containers are created
+         stopped (autostart false) for the gNBs and started by demo-ctl: UE -> gNB1 -> attach -> gNB2..4. -->
+    <plugin name="phine_plugins::UE_plugin" filename="UE_plugin">
+      <cn_type>oai</cn_type>
+      <robot_container_name>ue_turtlebot</robot_container_name>
+      <robot_id>1</robot_id>
+      <ip_robotUE>192.168.70.150</ip_robotUE>
+      <net_name>phine-net</net_name>
+      <robot_project_path>${PROJECT_PATH}/nav_stack</robot_project_path>
+      <robot_project_name>nav_stack</robot_project_name>
+      <execute_robot_launch_file>true</execute_robot_launch_file>
+      <robot_package_name>ign_turtlebot</robot_package_name>
+      <ros_gz_bridge_name>ros_gz_bridge.launch.py</ros_gz_bridge_name>
+      <robot_launch_file_name>nav_stack.launch.py</robot_launch_file_name>
+      <ros_discovery_server>192.168.70.159:11811</ros_discovery_server>
+      <net_name>phine-net</net_name>
+      <ip_gnb>192.168.70.153</ip_gnb>
+      <debug>true</debug>
+      <subnet_5G>10.0.0.0/28</subnet_5G>
+      <imsi>208950000000031</imsi>
+      <key>0C0A34601D4F07677303652C0462535B</key>
+      <opc>63bfa50ee6523365ff14c1f45f88737d</opc>
+      <dnn>oai</dnn>
+      <nssai_sst>1</nssai_sst>
+      <nssai_sd>no</nssai_sd>
+      <robot_project_path>${PROJECT_PATH}/nav_stack</robot_project_path>
+      <robot_project_name>nav_stack</robot_project_name>
+      <execute_robot_launch_file>true</execute_robot_launch_file>
+      <robot_package_name>ign_turtlebot</robot_package_name>
+      <ros_gz_bridge_name>ros_gz_bridge.launch.py</ros_gz_bridge_name>
+      <robot_launch_file_name>nav_stack.launch.py</robot_launch_file_name>
+      <ros_discovery_server>192.168.70.159:11811</ros_discovery_server>
+      <!-- localization specifics -->
+      <rfsim_server_mode>true</rfsim_server_mode>
+      <skip_image_build>true</skip_image_build>
+      <carrier_freq_hz>3619200000</carrier_freq_hz>
+      <config_template>UE_config.oai_loc.yaml</config_template>
+      <ue_extra_args>--band 78 --ue-nb-ant-rx 1 --ue-nb-ant-tx 1 --rfsimulator.[0].options chanmod --rfsimulator.[0].modelname modellist_rfsimu_1 --telnetsrv</ue_extra_args>
+      <robot_image>ue_amr_loc</robot_image>
+    </plugin>
 <model name="ground_plane">
       <static>true</static>
       <link name="link">
@@ -83,24 +124,120 @@
       <uri>model://phine_gNB</uri>
       <name>gNB1</name>
       <pose>-6 -8 5 0 0 0</pose>
+      <plugin name="phine_plugins::gNB_plugin" filename="gNB_plugin">
+              <cn_type>oai</cn_type>
+              <link_name>phine_cell</link_name>
+              <net_name>phine-net</net_name>
+              <IP_GNB>192.168.70.153</IP_GNB>
+              <IP_AMF>192.168.70.132</IP_AMF>
+              <debug>false</debug>
+              <mobile_country_code>208</mobile_country_code>
+              <mobile_network_code>95</mobile_network_code>
+              <gnb_id>0xe01</gnb_id>
+              <pci>0</pci>
+              <nr_cellid>917761</nr_cellid>
+              <ssb_bitmap>1</ssb_bitmap>
+              <rfsim_server_ip>192.168.70.150</rfsim_server_ip>
+              <autostart>false</autostart>
+              <config_template>gNB_config.oai_loc.yaml</config_template>
+              <gnb_image>robosim/oai-gnb:pos</gnb_image>
+              <gnb_extra_args>--rfsimulator.[0].options chanmod --rfsimulator.[0].modelname modellist_rfsimu_1 --telnetsrv --telnetsrv.listenaddr 127.0.0.81 --telnetsrv.listenport 9081</gnb_extra_args>
+              <!-- positioning: TRP position (mm in the LMF frame) = pose + offset; TRP frame = Gazebo + (6, 8), z = 0 -->
+              <trp_id>11</trp_id>
+              <host_port>2121</host_port>
+              <trp_offset>6 8 -5</trp_offset>
+              <serving_gnb>true</serving_gnb>
+      </plugin>
     </include>
 
     <include>
       <uri>model://phine_gNB</uri>
       <name>gNB2</name>
       <pose>6 -8 5 0 0 0</pose>
+      <plugin name="phine_plugins::gNB_plugin" filename="gNB_plugin">
+              <cn_type>oai</cn_type>
+              <link_name>phine_cell</link_name>
+              <net_name>phine-net</net_name>
+              <IP_GNB>192.168.70.155</IP_GNB>
+              <IP_AMF>192.168.70.132</IP_AMF>
+              <debug>false</debug>
+              <mobile_country_code>208</mobile_country_code>
+              <mobile_network_code>95</mobile_network_code>
+              <gnb_id>0xe03</gnb_id>
+              <pci>1</pci>
+              <nr_cellid>918273</nr_cellid>
+              <ssb_bitmap>2</ssb_bitmap>
+              <rfsim_server_ip>192.168.70.150</rfsim_server_ip>
+              <autostart>false</autostart>
+              <config_template>gNB_config.oai_loc.yaml</config_template>
+              <gnb_image>robosim/oai-gnb:pos</gnb_image>
+              <gnb_extra_args>--rfsimulator.[0].options chanmod --rfsimulator.[0].modelname modellist_rfsimu_1 --telnetsrv --telnetsrv.listenaddr 127.0.0.81 --telnetsrv.listenport 9081</gnb_extra_args>
+              <!-- positioning: TRP position (mm in the LMF frame) = pose + offset; TRP frame = Gazebo + (6, 8), z = 0 -->
+              <trp_id>12</trp_id>
+              <host_port>2122</host_port>
+              <trp_offset>6 8 -5</trp_offset>
+              <serving_gnb>false</serving_gnb>
+      </plugin>
     </include>
 
     <include>
       <uri>model://phine_gNB</uri>
       <name>gNB3</name>
       <pose>6 8 5 0 0 0</pose>
+      <plugin name="phine_plugins::gNB_plugin" filename="gNB_plugin">
+              <cn_type>oai</cn_type>
+              <link_name>phine_cell</link_name>
+              <net_name>phine-net</net_name>
+              <IP_GNB>192.168.70.156</IP_GNB>
+              <IP_AMF>192.168.70.132</IP_AMF>
+              <debug>false</debug>
+              <mobile_country_code>208</mobile_country_code>
+              <mobile_network_code>95</mobile_network_code>
+              <gnb_id>0xe05</gnb_id>
+              <pci>2</pci>
+              <nr_cellid>918785</nr_cellid>
+              <ssb_bitmap>4</ssb_bitmap>
+              <rfsim_server_ip>192.168.70.150</rfsim_server_ip>
+              <autostart>false</autostart>
+              <config_template>gNB_config.oai_loc.yaml</config_template>
+              <gnb_image>robosim/oai-gnb:pos</gnb_image>
+              <gnb_extra_args>--rfsimulator.[0].options chanmod --rfsimulator.[0].modelname modellist_rfsimu_1 --telnetsrv --telnetsrv.listenaddr 127.0.0.81 --telnetsrv.listenport 9081</gnb_extra_args>
+              <!-- positioning: TRP position (mm in the LMF frame) = pose + offset; TRP frame = Gazebo + (6, 8), z = 0 -->
+              <trp_id>13</trp_id>
+              <host_port>2123</host_port>
+              <trp_offset>6 8 -5</trp_offset>
+              <serving_gnb>false</serving_gnb>
+      </plugin>
     </include>
 
     <include>
       <uri>model://phine_gNB</uri>
       <name>gNB4</name>
       <pose>-6 8 5 0 0 0</pose>
+      <plugin name="phine_plugins::gNB_plugin" filename="gNB_plugin">
+              <cn_type>oai</cn_type>
+              <link_name>phine_cell</link_name>
+              <net_name>phine-net</net_name>
+              <IP_GNB>192.168.70.157</IP_GNB>
+              <IP_AMF>192.168.70.132</IP_AMF>
+              <debug>false</debug>
+              <mobile_country_code>208</mobile_country_code>
+              <mobile_network_code>95</mobile_network_code>
+              <gnb_id>0xe07</gnb_id>
+              <pci>3</pci>
+              <nr_cellid>919297</nr_cellid>
+              <ssb_bitmap>8</ssb_bitmap>
+              <rfsim_server_ip>192.168.70.150</rfsim_server_ip>
+              <autostart>false</autostart>
+              <config_template>gNB_config.oai_loc.yaml</config_template>
+              <gnb_image>robosim/oai-gnb:pos</gnb_image>
+              <gnb_extra_args>--rfsimulator.[0].options chanmod --rfsimulator.[0].modelname modellist_rfsimu_1 --telnetsrv --telnetsrv.listenaddr 127.0.0.81 --telnetsrv.listenport 9081</gnb_extra_args>
+              <!-- positioning: TRP position (mm in the LMF frame) = pose + offset; TRP frame = Gazebo + (6, 8), z = 0 -->
+              <trp_id>14</trp_id>
+              <host_port>2124</host_port>
+              <trp_offset>6 8 -5</trp_offset>
+              <serving_gnb>false</serving_gnb>
+      </plugin>
     </include>
 
   </world>

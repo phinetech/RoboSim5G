@@ -112,6 +112,19 @@ class gNB_plugin : public gz::sim::System,
     std::string telnet_port;
     std::string config_template;
     bool autostart{true};
+    // image / command line of the container (empty = defaults of the compose
+    // file)
+    std::string gnb_image;
+    std::string gnb_extra_args;
+    // positioning (UL-TDoA, NRPPa): this gNB is one TRP of the LMF's TRP set.
+    // Setting trp_id turns it on.
+    std::string trp_id;
+    // Optional host port published for this gNB (default 2020+N for gNB<N>)
+    std::string host_port;
+    std::string trp_offset; ///< "x y z" in metres, added to the model's world
+			    ///< pose to get the TRP position
+    bool serving_gnb{false};
+    gz::math::Vector3d world_pos; ///< world position of the model
     gz::sim::Model model{gz::sim::kNullEntity};
     gz::sim::Entity linkEntity{gz::sim::kNullEntity};
 };
@@ -162,6 +175,9 @@ class UE_plugin : public gz::sim::System, public gz::sim::ISystemConfigure {
     std::string config_template;
     bool rfsim_server_mode{false}; ///< UE is the rfsim server (N2 handover)
     bool skip_image_build{false};
+    std::string
+	robot_image; ///< image of the UE/robot container, empty = "ue_amr"
+    std::string ue_extra_args; ///< extra nr-uesoftmodem command line options
     bool debug_logs{false};
 };
 } // namespace phine_plugins

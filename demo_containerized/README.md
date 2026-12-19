@@ -171,6 +171,17 @@ Both cells use SSB 641280 / point A 640008 (3619.2 MHz), PLMN 001/01, template `
 expose the OAI telnet CI module on `<gNB IP>:9090`.
 
 The plugins only **create** the gNB containers (`autostart=false`); the UE container is started immediately.
+
+### Localization world (`world_only_oai_loc.sdf`)
+
+Four `gNB_plugin`s at the corners of a 12 × 16 m room (Gazebo (±6, ±8, 5)) and one `UE_plugin` with the UE as rfsim server, for NRPPa
+UL-TDoA positioning with an OAI LMF (Robosim-deployment `demo/scenarios/localization`). New parameters used there: `gnb_image`,
+`gnb_extra_args`, `trp_id`, `trp_offset`, `serving_gnb`, `host_port` (gNB) and `robot_image`, `ue_extra_args` (UE), see the main README.
+Templates: `oai/conf/gNB_config.oai_loc.yaml`, `oai/conf/UE_config.oai_loc.yaml`. Details that matter with the current OAI images:
+rfsimulator and telnet options are command-line arguments (a YAML `rfsimulator:` / `telnetsrv:` block crashes them); the gNBs need
+different SSB bitmaps (1, 2, 4, 8), otherwise the UE adds up overlapping SSBs and loses sync; as rfsim server the UE needs one channel
+model per connected gNB (`rfsimu_channel_ue0..3`). On hosts without SCTP (sandboxes) the compose files take `SCTP_PRELOAD` /
+`SCTP_SHIM_SRC` (Robosim-deployment `demo/tools/sctp-shim`).
 Start order (an external orchestrator or by hand): the UE must be up first, then gNB1, wait until the UE is attached, then gNB2:
 
     docker start oai-gNB1          # wait for the UE to register
